@@ -1,0 +1,85 @@
+.tfl-panel-box {
+  padding: 0 4px;
+}
+
+/* Top bar: line name on the line colour. */
+.tfl-pill {
+  color: #ffffff;
+  font-weight: bold;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.tfl-symbol {
+  font-weight: bold;
+  margin-left: 3px;
+  margin-right: 8px;
+}
+
+.tfl-quiet {
+  color: #9a9a9a;
+}
+
+.tfl-others {
+  font-weight: bold;
+  font-size: 11px;
+}
+
+/* Status colours. */
+.tfl-good {
+  color: #57e389;
+}
+
+.tfl-minor {
+  color: #f6d32d;
+}
+
+.tfl-severe {
+  color: #ff7a7a;
+}
+
+/* Menu. */
+.tfl-heading {
+  font-weight: bold;
+  color: #9a9a9a;
+}
+
+.tfl-bar {
+  width: 8px;
+  height: 18px;
+  border-radius: 2px;
+  margin-right: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.tfl-name {
+  min-width: 170px;
+}
+
+.tfl-name-pinned {
+  font-weight: bold;
+}
+
+.tfl-status {
+  margin-left: 24px;
+  font-weight: bold;
+}
+
+.tfl-reason {
+  width: 380px;
+  margin-left: 18px;
+  margin-top: 2px;
+  color: #c0bfbc;
+  font-size: smaller;
+}
+
+.tfl-muted {
+  color: #9a9a9a;
+  font-size: smaller;
+}
+
+.tfl-error {
+  color: #ff7a7a;
+  font-size: smaller;
+}
