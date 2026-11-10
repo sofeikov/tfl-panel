@@ -7,8 +7,8 @@ GNOME Shell extension. It shows the London Underground line status in the top ba
 Lines with good service are not shown.
 
 - Top bar: a pill in the line colour for each chosen line with a problem, then its status. Amber ! = minor problems, red ✕ = severe problems (severe delays, suspension, closure). `+N` = N other lines have problems. The colour of `+N` is the worst of these lines. With no problems on any line, only a grey "TfL" shows.
-- Menu: only the lines with problems, chosen lines first (in bold). Each line has its colour, its status, and the TfL reason text. With no problems on any line, the menu says "No disruptions on the tube".
-- Piccadilly: a problem only on the Uxbridge branch (Ealing Common to Uxbridge, from Acton Town) is not shown. A problem on the Heathrow branch, at Acton Town, or on the shared part from Acton Town to Cockfosters is shown.
+- Menu: only the lines with problems, chosen lines first (in bold). Each line has its colour, its status, and the TfL reason text. With no problems on any line, the menu says "No disruptions on the tube". With no problems on your lines, it says "Your lines are clear" (or "Your stretches are clear").
+- Stretches: for a chosen line you can watch only the parts you ride, for example Earl's Court → Hounslow Central on the Piccadilly line. Then a problem on that line counts only when it touches one of your stretches. See "Choosing stretches".
 - "Open TfL status page" opens https://tfl.gov.uk/tube-dlr-overground/status/.
 
 ## Data
@@ -16,14 +16,35 @@ Lines with good service are not shown.
 - Source: the public TfL Unified API, `https://api.tfl.gov.uk/Line/Mode/tube/Status`. No API key is needed.
 - A line can have more than one status, for example "Part Closure, Minor Delays". The worst one sets the colour.
 - Severity groups: `level()` in `extension/tfl.js`.
-- Ignored branches: `IGNORED_BRANCHES` in `extension/tfl.js`. For each line: the branch stations and the junction. A status is dropped when all the stations it affects are branch stations or the junction. The plain status answer has no station data, so when Piccadilly has a problem the extension also gets `https://api.tfl.gov.uk/Line/piccadilly/Status?detail=true`. If that request fails, or a status has no station data, the problem is shown.
+- Stretches need station data. The plain status answer has none, so when a line with stretches has a problem, the extension also gets `https://api.tfl.gov.uk/Line/<line>/Status?detail=true`. If that request fails, or a status has no station data, the problem is shown.
+- The stations of a line, for adding a stretch: `https://api.tfl.gov.uk/Line/<line>/Route/Sequence/outbound`. The extension gets them when you click **Add stretch**.
 - Chosen lines: see "Choosing lines". Default: `DEFAULT_LINES` in `extension/tfl.js`. Short top-bar names: `SHORT_NAMES`.
 
 ## Choosing lines
 
 Open the menu and click **Lines: …** at the bottom. It opens a grid with the 11 tube lines. A click on a line turns it on (line colour) or off. It takes effect at once and the menu stays open, so you can change several lines. The row is closed by default, so it stays out of the way.
 
-The choice is saved in `~/.config/tfl-panel/config.json`, for example `{"lines": ["piccadilly", "district"]}`. The order is the order of the pills in the top bar. A missing or broken file means the default lines. You can edit the file by hand, but the extension only reads it at login.
+The choice is saved in `~/.config/tfl-panel/config.json`, for example `{"lines": ["piccadilly", "district"]}`. The order is the order of the pills in the top bar. A missing or broken file means the default lines and no stretches. You can edit the file by hand, but the extension only reads it at login.
+
+## Choosing stretches
+
+Open the menu and click **Stretches: …** at the bottom. It shows each chosen line with its stretches.
+
+- **＋ Add stretch**: type in **From**, pick a station, then type in **To**. To only offers stations on the same route as From, with the number of stations. Enter takes the first suggestion. **Add stretch** saves it.
+- **✕** on a stretch removes it.
+- **Whole line**: on = every problem on the line counts, and the stretches are kept for later. A line without stretches is always whole line. Lines you do not follow always show every problem.
+
+A stretch is the stations from From to To along one route of the line, ends included. Earl's Court → Hounslow Central goes via Acton Town onto the Heathrow branch. Two stations on different branches (Uxbridge and Hounslow Central) are not a stretch.
+
+A problem touches a stretch when it covers two or more of its stations, or when all its stations are on the stretch. So with Earl's Court → Hounslow Central:
+
+- Hammersmith to Heathrow: counts. The top bar shows it, and the menu shows "Hits Earl's Court → Hounslow Central · 9 of 11 stations" with a bar of the stretch, the problem part in the problem colour.
+- Acton Town to Uxbridge: does not count. Only Acton Town is on the stretch, and the trains on the stretch still run.
+- Arnos Grove to Cockfosters: does not count.
+
+Problems that do not count are not in the top bar and not in "+N". The menu lists them dimmed under "Not on your stretches".
+
+In the config file: `"stretches": {"piccadilly": [{"name": "Earl's Court → Hounslow Central", "stops": ["940GZZLUECT", ...]}]}` (station IDs, in order) and `"wholeLine": ["piccadilly"]`.
 
 ## How it works
 
@@ -52,7 +73,7 @@ gsettings set org.gnome.shell disable-user-extensions false
 gjs -m test.js
 ```
 
-This checks the parser and the Uxbridge branch filter with fixed answers, then gets the live status and prints it. Chosen lines have a `*`.
+This checks the parser, the stretches and the config with fixed answers, then gets the live status and prints it. Chosen lines have a `*`. Last, it gets the Piccadilly stations and prints the example stretch Earl's Court → Hounslow Central.
 
 ## Remove
 

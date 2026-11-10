@@ -23,19 +23,36 @@ const RETRY_SECONDS = 60;
 const STALE_SECONDS = 60; // Opening the menu refreshes data older than this.
 const CACHE_FILE = GLib.build_filenamev([GLib.get_user_cache_dir(), 'tfl-panel', 'status.json']);
 const SYMBOLS = {good: '✓', minor: '!', severe: '✕'};
+const STRETCH_COLOUR = '#3b7bff';
+const LEVEL_COLOURS = {minor: '#f6d32d', severe: '#ff7a7a'};
+const MAX_SUGGESTIONS = 6;
+
+function wrapLabel(text, styleClass) {
+    const label = new St.Label({text, style_class: styleClass});
+    label.clutter_text.line_wrap = true;
+    label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+    label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+    return label;
+}
 
 const TflIndicator = GObject.registerClass(
 class TflIndicator extends PanelMenu.Button {
     _init() {
         super._init(0.0, 'TfL Panel');
+        this._json = null; // The last API answer, to filter again when the config changes.
         this._lines = null;
         this._fetchedAt = null; // GLib.DateTime
         this._error = null;
         this._timerId = 0;
+        this._focusId = 0;
+        this._refreshAgain = false;
         this._cancellable = null;
+        this._routeCancellable = null;
         this._session = Tfl.newSession();
-        this._selected = Tfl.loadSelection(); // Line IDs, in the order shown.
+        this._config = Tfl.loadConfig(); // {lines, stretches, wholeLine}
         this._chips = new Map(); // Line ID → chip button in the line picker.
+        this._routes = new Map(); // Line ID → route (stations), loaded when adding a stretch.
+        this._adding = null; // The stretch being added, see _startAdding.
 
         this._box = new St.BoxLayout({style_class: 'tfl-panel-box', y_align: Clutter.ActorAlign.CENTER});
         this.add_child(this._box);
@@ -43,19 +60,28 @@ class TflIndicator extends PanelMenu.Button {
         this.menu.connect('open-state-changed', (_menu, open) => {
             if (open && this._isStale())
                 this._refresh();
+            if (!open && this._adding) {
+                this._adding = null;
+                this._buildEditor();
+            }
         });
 
-        // The menu: status (rebuilt on every update), actions, line picker (built once,
-        // so that it stays open while lines are toggled).
+        // The menu: status (rebuilt on every update), actions, line picker and stretch editor
+        // (built once, so that they stay open while you change them).
         this._status = new PopupMenu.PopupMenuSection();
         this.menu.addMenuItem(this._status);
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._addActions();
         this._addPicker();
+        this._addEditor();
 
         this._loadCache();
         this._render();
         this._refresh();
+    }
+
+    get _selected() {
+        return this._config.lines;
     }
 
     _loadCache() {
@@ -64,7 +90,8 @@ class TflIndicator extends PanelMenu.Button {
             if (!ok)
                 return;
             const cache = JSON.parse(new TextDecoder().decode(bytes));
-            this._lines = Tfl.parseLines(cache.lines, this._selected);
+            this._json = cache.lines;
+            this._parse();
             this._fetchedAt = GLib.DateTime.new_from_iso8601(cache.fetched_at, null);
         } catch (e) {
             // No cache yet. The first fetch creates it.
@@ -79,6 +106,11 @@ class TflIndicator extends PanelMenu.Button {
         } catch (e) {
             console.warn(`TfL Panel: cannot save cache: ${e.message}`);
         }
+    }
+
+    _parse() {
+        if (this._json)
+            this._lines = Tfl.parseLines(this._json, this._selected, Tfl.activeStretches(this._config));
     }
 
     _isStale() {
@@ -99,10 +131,13 @@ class TflIndicator extends PanelMenu.Button {
     }
 
     _refresh() {
-        if (this._cancellable)
-            return; // A fetch is already running.
+        if (this._cancellable) {
+            this._refreshAgain = true; // A fetch is running, maybe with an older config.
+            return;
+        }
+        this._refreshAgain = false;
         this._cancellable = new Gio.Cancellable();
-        Tfl.fetchLines(this._session, this._cancellable, result => {
+        Tfl.fetchLines(this._session, this._cancellable, this._config, result => {
             if (result.cancelled)
                 return; // The extension was disabled.
             this._cancellable = null;
@@ -111,18 +146,21 @@ class TflIndicator extends PanelMenu.Button {
                 this._schedule(RETRY_SECONDS);
             } else {
                 this._error = null;
-                this._lines = Tfl.sortLines(result.lines, this._selected);
+                this._json = result.json;
+                this._parse(); // The config may have changed during the fetch.
                 this._fetchedAt = GLib.DateTime.new_now_utc();
                 this._saveCache(result.raw);
                 this._schedule(REFRESH_SECONDS);
             }
             this._render();
+            if (this._refreshAgain)
+                this._refresh();
         });
     }
 
     // Top bar: one coloured pill per selected line with a problem, with its status symbol,
-    // then "+N" when N other lines have problems. Lines with good service are not shown.
-    // With no problems at all, only "TfL" shows.
+    // then "+N" when N other lines have problems. Lines with good service, and problems
+    // off your stretches, are not shown. With no problems at all, only "TfL" shows.
     _renderPanel() {
         this._box.destroy_all_children();
         if (!this._lines) {
@@ -183,9 +221,28 @@ class TflIndicator extends PanelMenu.Button {
         return item;
     }
 
-    // One line: colour bar, name, status on the right, then the reasons (wrapped).
-    _addLine(line, selected) {
+    // "✓ Your stretches are clear" when the chosen lines have no problem that counts.
+    _addClear(text) {
         const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        item.add_child(new St.Label({text: '✓', style_class: 'tfl-ok', y_align: Clutter.ActorAlign.CENTER}));
+        const column = new St.BoxLayout({vertical: true, x_expand: true});
+        column.add_child(new St.Label({text, style_class: 'tfl-clear'}));
+        column.add_child(new St.Label({
+            text: this._selected.map(id => Tfl.LINE_NAMES[id]).join(' · '),
+            style_class: 'tfl-muted',
+        }));
+        item.add_child(column);
+        this._status.addMenuItem(item);
+    }
+
+    // One line: colour bar, name, status on the right, then the reasons (wrapped).
+    // view: the status to show ({level, status, reasons}), the line's own by default.
+    // A line with stretches gets a tag: which stretch the problem hits, or that it misses them.
+    _addLine(line, selected, view = line) {
+        const skipped = view !== line;
+        const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        if (skipped)
+            item.add_style_class_name('tfl-dim');
         const column = new St.BoxLayout({vertical: true, x_expand: true});
         const row = new St.BoxLayout({x_expand: true});
         row.add_child(new St.Widget({
@@ -200,20 +257,56 @@ class TflIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
         }));
         row.add_child(new St.Label({
-            text: line.status,
-            style_class: `tfl-status tfl-${line.level}`,
+            text: view.status,
+            style_class: `tfl-status tfl-${view.level}`,
             y_align: Clutter.ActorAlign.CENTER,
         }));
         column.add_child(row);
-        for (const reason of line.reasons) {
-            const label = new St.Label({text: reason, style_class: 'tfl-reason'});
-            label.clutter_text.line_wrap = true;
-            label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
-            label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-            column.add_child(label);
+        for (const reason of view.reasons)
+            column.add_child(wrapLabel(reason, 'tfl-reason'));
+
+        if (skipped) {
+            column.add_child(this._tag(`Outside ${line.stretches.join(', ')}`, 'tfl-tag-miss'));
+        } else {
+            for (const hit of line.hits) {
+                const n = hit.hit.length;
+                column.add_child(this._tag(
+                    `● Hits ${hit.name} · ${n} of ${hit.stops.length} stations`, `tfl-tag-${hit.level}`));
+                column.add_child(this._strip(hit));
+            }
         }
         item.add_child(column);
         this._status.addMenuItem(item);
+    }
+
+    _tag(text, styleClass) {
+        const tag = wrapLabel(text, `tfl-tag ${styleClass}`);
+        tag.x_align = Clutter.ActorAlign.START;
+        return tag;
+    }
+
+    // The stretch as a bar: one piece per pair of neighbouring stations, blue, or in the
+    // problem colour where the problem is. The end stations under it.
+    _strip(hit) {
+        const column = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'tfl-strip'});
+        const bar = new St.BoxLayout({x_expand: true});
+        const on = new Set(hit.hit);
+        for (let k = 0; k + 1 < hit.stops.length; k++) {
+            const bad = (on.has(k) && on.has(k + 1)) ||
+                (on.size === 1 && (on.has(k) || on.has(k + 1)));
+            bar.add_child(new St.Widget({
+                style_class: 'tfl-seg',
+                style: `background-color: ${bad ? LEVEL_COLOURS[hit.level] : STRETCH_COLOUR};`,
+                x_expand: true,
+            }));
+        }
+        column.add_child(bar);
+        const [from, to] = hit.name.split(' → ');
+        const ends = new St.BoxLayout({x_expand: true});
+        ends.add_child(new St.Label({text: from ?? '', style_class: 'tfl-strip-end', x_expand: true}));
+        ends.add_child(new St.Label({text: to ?? '', style_class: 'tfl-strip-end'}));
+        column.add_child(ends);
+        return column;
     }
 
     _render() {
@@ -225,12 +318,30 @@ class TflIndicator extends PanelMenu.Button {
             return;
         }
 
-        // Only lines with problems, selected lines first.
-        const problems = this._lines.filter(l => l.level !== 'good');
-        if (problems.length === 0)
+        // Your lines with problems, then problems that miss your stretches (dimmed),
+        // then other lines with problems.
+        const mine = this._lines.filter(l => this._selected.includes(l.id));
+        const problems = mine.filter(l => l.level !== 'good');
+        const skipped = mine.filter(l => l.level === 'good' && l.skipped);
+        const others = this._lines.filter(l => !this._selected.includes(l.id) && l.level !== 'good');
+        const filtering = Object.keys(Tfl.activeStretches(this._config)).length > 0;
+
+        if (problems.length === 0 && skipped.length === 0 && others.length === 0)
             this._addText('No disruptions on the tube', 'tfl-heading');
+        else if (problems.length === 0 && this._selected.length > 0)
+            this._addClear(filtering ? 'Your stretches are clear' : 'Your lines are clear');
+
         for (const line of problems)
-            this._addLine(line, this._selected.includes(line.id));
+            this._addLine(line, true);
+        if (skipped.length > 0) {
+            this._addText('Not on your stretches', 'tfl-heading');
+            for (const line of skipped)
+                this._addLine(line, true, line.skipped);
+            if (others.length > 0)
+                this._addText('Other lines', 'tfl-heading');
+        }
+        for (const line of others)
+            this._addLine(line, false);
 
         if (this._error)
             this._addText(`Last fetch failed: ${this._error}`, 'tfl-error');
@@ -285,18 +396,338 @@ class TflIndicator extends PanelMenu.Button {
     }
 
     _toggleLine(id) {
-        this._setSelection(this._selected.includes(id)
+        const lines = this._selected.includes(id)
             ? this._selected.filter(x => x !== id)
-            : [...this._selected, id]);
+            : [...this._selected, id];
+        if (this._adding?.line === id)
+            this._adding = null;
+        this._setConfig({...this._config, lines});
+        this._updatePicker();
     }
 
-    _setSelection(ids) {
-        this._selected = ids;
-        Tfl.saveSelection(ids);
-        if (this._lines)
-            Tfl.sortLines(this._lines, ids);
-        this._updatePicker();
+    // Save the config, filter the last answer again and redraw. When a line starts to use
+    // stretches, its status with station data is needed, so get new data.
+    _setConfig(config) {
+        const before = Tfl.activeStretches(this._config);
+        this._config = Tfl.cleanConfig(config);
+        Tfl.saveConfig(this._config);
+        this._parse();
         this._render();
+        this._buildEditor();
+        const after = Tfl.activeStretches(this._config);
+        if (Object.keys(after).some(id => !before[id]))
+            this._refresh();
+    }
+
+    // --- The stretch editor ---------------------------------------------------------------
+    // A collapsed "Stretches" row at the bottom of the menu. Opening it shows each chosen
+    // line with its stretches, a ✕ to remove one, "+ Add stretch", and a "Whole line" switch.
+    // A line without stretches shows every problem.
+
+    _addEditor() {
+        this._editor = new PopupMenu.PopupSubMenuMenuItem('', false);
+        this._editor.label.add_style_class_name('tfl-picker-title');
+        this.menu.addMenuItem(this._editor);
+        const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        this._editorBox = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'tfl-editor'});
+        item.add_child(this._editorBox);
+        this._editor.menu.addMenuItem(item);
+        this._buildEditor();
+    }
+
+    _buildEditor() {
+        const active = Tfl.activeStretches(this._config);
+        const parts = Object.entries(active).map(([id, list]) => `${Tfl.SHORT_NAMES[id]} ${list.length}`);
+        this._editor.label.text = `Stretches: ${parts.length ? parts.join(', ') : 'whole lines'}`;
+
+        this._editorBox.destroy_all_children();
+        if (this._selected.length === 0) {
+            this._editorBox.add_child(new St.Label({text: 'Choose a line first', style_class: 'tfl-muted'}));
+            return;
+        }
+        for (const id of this._selected) {
+            const stretches = this._config.stretches[id] ?? [];
+            const whole = stretches.length === 0 || this._config.wholeLine.includes(id);
+
+            const row = new St.BoxLayout({x_expand: true, style_class: 'tfl-editor-line'});
+            row.add_child(new St.Widget({
+                style_class: 'tfl-bar',
+                style: `background-color: ${Tfl.LINE_COLOURS[id] ?? '#555555'};`,
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+            row.add_child(new St.Label({
+                text: Tfl.LINE_NAMES[id],
+                style_class: 'tfl-name tfl-name-pinned',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+            row.add_child(new St.Label({text: 'Whole line', style_class: 'tfl-muted', y_align: Clutter.ActorAlign.CENTER}));
+            const toggle = new PopupMenu.Switch(whole);
+            toggle.reactive = false; // The button around it takes the click.
+            const button = new St.Button({
+                child: toggle,
+                style_class: 'tfl-switch-button',
+                can_focus: stretches.length > 0,
+                reactive: stretches.length > 0,
+                accessible_name: `${Tfl.LINE_NAMES[id]}: whole line`,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            if (stretches.length === 0)
+                button.opacity = 110;
+            button.connect('clicked', () => this._setWholeLine(id, !whole));
+            row.add_child(button);
+            this._editorBox.add_child(row);
+
+            for (const stretch of stretches)
+                this._editorBox.add_child(this._stretchChip(id, stretch, whole));
+
+            if (this._adding?.line === id) {
+                this._editorBox.add_child(this._buildAdder());
+            } else {
+                const add = new St.Button({
+                    label: '＋ Add stretch',
+                    style_class: 'tfl-chip tfl-add',
+                    can_focus: true,
+                    x_align: Clutter.ActorAlign.START,
+                });
+                add.connect('clicked', () => this._startAdding(id));
+                this._editorBox.add_child(add);
+            }
+        }
+    }
+
+    _stretchChip(lineId, stretch, off) {
+        const chip = new St.BoxLayout({style_class: 'tfl-stretch', x_align: Clutter.ActorAlign.START});
+        if (off)
+            chip.add_style_class_name('tfl-stretch-off');
+        else
+            chip.style = `border-color: ${STRETCH_COLOUR}; background-color: rgba(59, 123, 255, 0.16);`;
+        chip.add_child(new St.Label({
+            text: `${stretch.name}  ·  ${stretch.stops.length}`,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        const remove = new St.Button({
+            label: '✕',
+            style_class: 'tfl-x',
+            can_focus: true,
+            accessible_name: `Remove ${stretch.name}`,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        remove.connect('clicked', () => this._removeStretch(lineId, stretch));
+        chip.add_child(remove);
+        return chip;
+    }
+
+    _setWholeLine(id, whole) {
+        const wholeLine = this._config.wholeLine.filter(x => x !== id);
+        if (whole)
+            wholeLine.push(id);
+        this._setConfig({...this._config, wholeLine});
+    }
+
+    _removeStretch(id, stretch) {
+        const stretches = {...this._config.stretches};
+        stretches[id] = (stretches[id] ?? []).filter(s => s !== stretch);
+        this._setConfig({...this._config, stretches});
+    }
+
+    // --- Adding a stretch: From and To fields with suggestions -----------------------------
+    // The suggestions are the stations of the line whose name has the typed text. For "To",
+    // only stations on the same route as "From", with the number of stations.
+
+    _startAdding(id) {
+        this._adding = {line: id, from: null, to: null, field: 'from', error: null};
+        this._buildEditor();
+        if (this._routes.has(id))
+            return;
+        this._routeCancellable?.cancel();
+        const cancellable = new Gio.Cancellable();
+        this._routeCancellable = cancellable;
+        Tfl.fetchRoute(this._session, id, cancellable, result => {
+            if (result.cancelled)
+                return;
+            this._routeCancellable = null;
+            if (result.route)
+                this._routes.set(id, result.route);
+            if (this._adding?.line !== id)
+                return;
+            this._adding.error = result.error ?? null;
+            this._updateAdder();
+        });
+    }
+
+    _buildAdder() {
+        const a = this._adding;
+        const box = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'tfl-adder'});
+
+        const fields = new St.BoxLayout({x_expand: true});
+        a.fromEntry = this._entry('From', 'from');
+        a.toEntry = this._entry('To', 'to');
+        fields.add_child(a.fromEntry);
+        fields.add_child(new St.Label({text: '→', style_class: 'tfl-arrow', y_align: Clutter.ActorAlign.CENTER}));
+        fields.add_child(a.toEntry);
+        box.add_child(fields);
+
+        a.suggestions = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'tfl-suggestions'});
+        box.add_child(a.suggestions);
+
+        const buttons = new St.BoxLayout({x_expand: true, style_class: 'tfl-adder-buttons'});
+        a.hint = new St.Label({style_class: 'tfl-muted', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        buttons.add_child(a.hint);
+        const cancel = new St.Button({label: 'Cancel', style_class: 'tfl-btn', can_focus: true});
+        cancel.connect('clicked', () => {
+            this._adding = null;
+            this._buildEditor();
+        });
+        buttons.add_child(cancel);
+        a.addButton = new St.Button({label: 'Add stretch', style_class: 'tfl-btn tfl-btn-primary', can_focus: true});
+        a.addButton.connect('clicked', () => this._finishAdding());
+        buttons.add_child(a.addButton);
+        box.add_child(buttons);
+
+        // Focus "From" once the box is on the stage.
+        if (this._focusId)
+            GLib.source_remove(this._focusId);
+        this._focusId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._focusId = 0;
+            if (this._adding === a && a.fromEntry.get_stage())
+                a.fromEntry.grab_key_focus();
+            return GLib.SOURCE_REMOVE;
+        });
+        this._updateAdder();
+        return box;
+    }
+
+    _entry(hint, field) {
+        const entry = new St.Entry({
+            hint_text: hint,
+            style_class: 'tfl-entry',
+            can_focus: true,
+            x_expand: true,
+        });
+        entry.clutter_text.connect('key-focus-in', () => {
+            if (!this._adding)
+                return;
+            this._adding.field = field;
+            this._updateAdder();
+        });
+        entry.clutter_text.connect('text-changed', () => {
+            const a = this._adding;
+            if (!a || a.settingText)
+                return;
+            a[field] = null; // Typing again clears the chosen station.
+            if (field === 'from')
+                a.to = null;
+            a.field = field;
+            this._updateAdder();
+        });
+        // Enter takes the first suggestion.
+        entry.clutter_text.connect('activate', () => {
+            const first = this._adding?.options?.[0];
+            if (first)
+                this._choose(field, first);
+            else if (this._adding?.from && this._adding?.to)
+                this._finishAdding();
+        });
+        return entry;
+    }
+
+    _matches(field) {
+        const a = this._adding;
+        const route = this._routes.get(a.line);
+        if (!route)
+            return [];
+        const entry = field === 'from' ? a.fromEntry : a.toEntry;
+        const text = entry.get_text().trim().toLowerCase();
+        if (!text || a[field])
+            return [];
+        let ids = route.stations;
+        let counts = null;
+        if (field === 'to') {
+            if (!a.from)
+                return [];
+            counts = Tfl.reachable(route, a.from);
+            ids = [...counts.keys()];
+        }
+        // Names that start with the text first, then names with a word that starts with it.
+        const name = id => route.names[id].toLowerCase();
+        const rank = id => (name(id).startsWith(text) ? 2 : 0) +
+            (name(id).split(/[\s.'-]+/).some(w => w.startsWith(text)) ? 1 : 0);
+        return ids
+            .filter(id => name(id).includes(text))
+            .sort((x, y) => (rank(y) - rank(x)) || name(x).localeCompare(name(y)))
+            .slice(0, MAX_SUGGESTIONS)
+            .map(id => ({id, name: route.names[id], count: counts?.get(id)}));
+    }
+
+    _updateAdder() {
+        const a = this._adding;
+        if (!a?.suggestions)
+            return;
+        const route = this._routes.get(a.line);
+        a.options = this._matches(a.field);
+        a.suggestions.destroy_all_children();
+        for (const option of a.options) {
+            const button = new St.Button({style_class: 'tfl-suggestion', can_focus: true, x_expand: true});
+            const row = new St.BoxLayout({x_expand: true});
+            row.add_child(new St.Label({text: option.name, x_expand: true}));
+            if (option.count)
+                row.add_child(new St.Label({text: `${option.count} stations`, style_class: 'tfl-muted'}));
+            button.set_child(row);
+            button.connect('clicked', () => this._choose(a.field, option));
+            a.suggestions.add_child(button);
+        }
+
+        let hint = '';
+        if (a.error)
+            hint = a.error;
+        else if (!route)
+            hint = 'Loading stations…';
+        else if (a.from && a.to)
+            hint = `${Tfl.stretchStops(route, a.from, a.to).length} stations`;
+        else if (a.field === 'to' && !a.from)
+            hint = 'Choose "From" first';
+        else if (a.options.length === 0 && !a[a.field])
+            hint = (a.field === 'from' ? a.fromEntry : a.toEntry).get_text().trim()
+                ? 'No station with this name on this route' : 'Type a station name';
+        a.hint.text = hint;
+        const ready = Boolean(route && a.from && a.to);
+        a.addButton.reactive = ready;
+        a.addButton.opacity = ready ? 255 : 110;
+    }
+
+    _choose(field, option) {
+        const a = this._adding;
+        a[field] = option.id;
+        if (field === 'from' && a.to && !Tfl.stretchStops(this._routes.get(a.line), a.from, a.to)) {
+            a.to = null;
+            this._setText(a.toEntry, '');
+        }
+        this._setText(field === 'from' ? a.fromEntry : a.toEntry, option.name);
+        if (field === 'from') {
+            a.field = 'to';
+            a.toEntry.grab_key_focus();
+        }
+        this._updateAdder();
+    }
+
+    _setText(entry, text) {
+        this._adding.settingText = true;
+        entry.set_text(text);
+        this._adding.settingText = false;
+    }
+
+    _finishAdding() {
+        const a = this._adding;
+        const route = this._routes.get(a?.line);
+        const stretch = route && a.from && a.to ? Tfl.makeStretch(route, a.from, a.to) : null;
+        if (!stretch)
+            return;
+        this._adding = null;
+        const stretches = {...this._config.stretches};
+        stretches[a.line] = [...(stretches[a.line] ?? []), stretch];
+        const wholeLine = this._config.wholeLine.filter(x => x !== a.line);
+        this._setConfig({...this._config, stretches, wholeLine});
     }
 
     _addActions() {
@@ -316,14 +747,16 @@ class TflIndicator extends PanelMenu.Button {
     }
 
     destroy() {
-        if (this._timerId) {
-            GLib.source_remove(this._timerId);
-            this._timerId = 0;
+        for (const id of [this._timerId, this._focusId]) {
+            if (id)
+                GLib.source_remove(id);
         }
-        if (this._cancellable) {
-            this._cancellable.cancel();
-            this._cancellable = null;
-        }
+        this._timerId = 0;
+        this._focusId = 0;
+        for (const c of [this._cancellable, this._routeCancellable])
+            c?.cancel();
+        this._cancellable = null;
+        this._routeCancellable = null;
         this._session?.abort();
         this._session = null;
         super.destroy();

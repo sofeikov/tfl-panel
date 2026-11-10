@@ -60,8 +60,15 @@ export const SHORT_NAMES = {
 // Lines whose colour is too light for white text.
 export const DARK_TEXT = new Set(['circle', 'hammersmith-city', 'waterloo-city', 'jubilee']);
 
-// The chosen lines are saved in ~/.config/tfl-panel/config.json as {"lines": [...]}.
-// A missing or broken file means the default lines.
+// The config is saved in ~/.config/tfl-panel/config.json, for example:
+//   {"lines": ["piccadilly", "district"],
+//    "stretches": {"piccadilly": [{"name": "Earl's Court → Hounslow Central", "stops": ["940GZZLUECT", ...]}]},
+//    "wholeLine": []}
+// lines: the chosen lines, in the order of the top bar.
+// stretches: per line, the parts of the line you ride. With stretches, a problem on that line
+//   shows only when it touches one of them. Stops are station IDs, in order, ends included.
+// wholeLine: lines whose stretches are kept but switched off.
+// A missing or broken file means the default lines and no stretches.
 export const CONFIG_FILE = GLib.build_filenamev([GLib.get_user_config_dir(), 'tfl-panel', 'config.json']);
 
 // Keep known line IDs only, once each. Anything else gives the default lines.
@@ -71,51 +78,114 @@ export function cleanSelection(ids) {
     return [...new Set(ids.filter(id => id in LINE_NAMES))];
 }
 
-export function loadSelection(file = CONFIG_FILE) {
+function isStretch(s) {
+    return typeof s?.name === 'string' && Array.isArray(s.stops) && s.stops.length >= 2 &&
+        s.stops.every(id => typeof id === 'string');
+}
+
+export function cleanConfig(json) {
+    const stretches = {};
+    for (const [id, list] of Object.entries(json?.stretches ?? {})) {
+        const kept = Array.isArray(list) && id in LINE_NAMES ? list.filter(isStretch) : [];
+        if (kept.length)
+            stretches[id] = kept.map(s => ({name: s.name, stops: [...s.stops]}));
+    }
+    const wholeLine = Array.isArray(json?.wholeLine) ? [...new Set(json.wholeLine.filter(id => id in LINE_NAMES))] : [];
+    return {lines: cleanSelection(json?.lines), stretches, wholeLine};
+}
+
+export function loadConfig(file = CONFIG_FILE) {
     try {
         const [ok, bytes] = GLib.file_get_contents(file);
         if (ok)
-            return cleanSelection(JSON.parse(new TextDecoder().decode(bytes)).lines);
+            return cleanConfig(JSON.parse(new TextDecoder().decode(bytes)));
     } catch (e) {
         // No config yet.
     }
-    return [...DEFAULT_LINES];
+    return cleanConfig(null);
 }
 
-export function saveSelection(ids, file = CONFIG_FILE) {
+export function saveConfig(config, file = CONFIG_FILE) {
     try {
         GLib.mkdir_with_parents(GLib.path_get_dirname(file), 0o755);
-        GLib.file_set_contents(file, `${JSON.stringify({lines: ids}, null, 2)}\n`);
+        GLib.file_set_contents(file, `${JSON.stringify(cleanConfig(config), null, 2)}\n`);
     } catch (e) {
         console.warn(`TfL Panel: cannot save ${file}: ${e.message}`);
     }
 }
 
-// Branches you do not care about. A disruption on such a line is not shown when all the
-// stations it affects are on the branch (the junction station may be in the list too).
-// Station IDs are from https://api.tfl.gov.uk/Line/piccadilly/Route/Sequence/outbound.
-export const IGNORED_BRANCHES = {
-    piccadilly: {
-        name: 'Uxbridge branch',
-        junction: '940GZZLUACT', // Acton Town
-        stops: new Set([
-            '940GZZLUECM', // Ealing Common
-            '940GZZLUNEN', // North Ealing
-            '940GZZLUPKR', // Park Royal
-            '940GZZLUALP', // Alperton
-            '940GZZLUSUT', // Sudbury Town
-            '940GZZLUSUH', // Sudbury Hill
-            '940GZZLUSHH', // South Harrow
-            '940GZZLURYL', // Rayners Lane
-            '940GZZLUEAE', // Eastcote
-            '940GZZLURSM', // Ruislip Manor
-            '940GZZLURSP', // Ruislip
-            '940GZZLUICK', // Ickenham
-            '940GZZLUHGD', // Hillingdon
-            '940GZZLUUXB', // Uxbridge
-        ]),
-    },
-};
+// The stretches that filter problems: chosen lines with stretches, not switched to whole line.
+// Line ID → [stretch]. Lines you do not follow always show every problem.
+export function activeStretches(config) {
+    const active = {};
+    for (const id of config.lines) {
+        if (config.stretches[id]?.length && !config.wholeLine.includes(id))
+            active[id] = config.stretches[id];
+    }
+    return active;
+}
+
+// --- Line routes, for picking a stretch -------------------------------------------------
+
+export function routeUrl(lineId) {
+    return `https://api.tfl.gov.uk/Line/${lineId}/Route/Sequence/outbound`;
+}
+
+// "Edgware Road (Circle Line) Underground Station" → "Edgware Road".
+export function stationName(name) {
+    return name.replace(/\s*\([^)]*\)/g, '').replace(/\s+Underground Station$/i, '').trim();
+}
+
+// The route answer → {names: {id: name}, routes: [[id, ...]], stations: [id, ...]}.
+// routes: every end-to-end route of the line, for example Uxbridge → Cockfosters.
+export function parseRoute(json) {
+    const names = {};
+    for (const sequence of json.stopPointSequences ?? []) {
+        for (const stop of sequence.stopPoint ?? [])
+            names[stop.id] = stationName(stop.name ?? stop.id);
+    }
+    const routes = (json.orderedLineRoutes ?? [])
+        .map(r => (r.naptanIds ?? []).filter(id => id in names))
+        .filter(r => r.length >= 2);
+    const stations = [...new Set(routes.flat())];
+    return {names, routes, stations};
+}
+
+// The stations from `from` to `to`, ends included, along one route of the line.
+// The shortest one when routes differ. null when no route has both stations.
+export function stretchStops(route, from, to) {
+    let best = null;
+    for (const r of route.routes) {
+        const i = r.indexOf(from);
+        const j = r.indexOf(to);
+        if (i < 0 || j < 0 || i === j)
+            continue;
+        const stops = i < j ? r.slice(i, j + 1) : r.slice(j, i + 1).reverse();
+        if (!best || stops.length < best.length)
+            best = stops;
+    }
+    return best;
+}
+
+// The stations you can end a stretch at, from `from`: station ID → number of stations.
+export function reachable(route, from) {
+    const result = new Map();
+    for (const id of route.stations) {
+        const stops = id === from ? null : stretchStops(route, from, id);
+        if (stops)
+            result.set(id, stops.length);
+    }
+    return result;
+}
+
+export function makeStretch(route, from, to) {
+    const stops = stretchStops(route, from, to);
+    if (!stops)
+        return null;
+    return {name: `${route.names[from]} → ${route.names[to]}`, stops};
+}
+
+// --- Status -----------------------------------------------------------------------------
 
 // TfL status severity → level.
 // good: 10 Good Service, 18 No Issues, 19 Information.
@@ -125,6 +195,7 @@ export const IGNORED_BRANCHES = {
 const GOOD = new Set([10, 18, 19]);
 const SEVERE = new Set([1, 2, 3, 4, 5, 6, 8, 11, 16, 20]);
 const LEVEL_RANK = {good: 0, minor: 1, severe: 2};
+const GOOD_SERVICE = {statusSeverity: 10, statusSeverityDescription: 'Good Service'};
 
 export function level(severity) {
     if (GOOD.has(severity))
@@ -134,6 +205,10 @@ export function level(severity) {
     return 'minor';
 }
 
+function worst(levels) {
+    return levels.reduce((a, b) => (LEVEL_RANK[b] > LEVEL_RANK[a] ? b : a), 'good');
+}
+
 // "District Line: Minor delays due to ..." → "Minor delays due to ...".
 function cleanReason(reason, lineName) {
     let text = reason.trim().replace(/\s+/g, ' ');
@@ -141,39 +216,64 @@ function cleanReason(reason, lineName) {
     return text.replace(prefix, '');
 }
 
-// True when the stations are on the branch only (plus maybe the junction).
-function onBranchOnly(stopIds, branch) {
-    const ids = stopIds.filter(Boolean);
-    return ids.some(id => branch.stops.has(id)) &&
-        ids.every(id => branch.stops.has(id) || id === branch.junction);
-}
-
-// True when a status affects only an ignored branch. This needs the detailed status
-// (?detail=true). Without station data the status is kept, so that no problem is missed.
-export function onIgnoredBranchOnly(status, branch) {
+// The parts of the line a status affects: lists of station IDs. This needs the detailed
+// status (?detail=true). null when the status has no station data.
+function affectedSections(status) {
     const disruption = status.disruption;
     if (!disruption)
-        return false;
-    const routes = disruption.affectedRoutes ?? [];
-    if (routes.length > 0) {
-        return routes.every(r => onBranchOnly(
-            (r.routeSectionNaptanEntrySequence ?? []).map(e => e.stopPoint?.id), branch));
-    }
-    const stops = disruption.affectedStops ?? [];
-    return stops.length > 0 && onBranchOnly(stops.map(s => s.id), branch);
+        return null;
+    const routes = (disruption.affectedRoutes ?? [])
+        .map(r => (r.routeSectionNaptanEntrySequence ?? []).map(e => e.stopPoint?.id).filter(Boolean))
+        .filter(ids => ids.length > 0);
+    if (routes.length > 0)
+        return routes;
+    const stops = (disruption.affectedStops ?? []).map(s => s.id).filter(Boolean);
+    return stops.length > 0 ? [stops] : null;
 }
 
-// The statuses that matter: a status that affects only an ignored branch is dropped.
-// With no status left, the line has good service.
-function relevantStatuses(line) {
-    const statuses = line.lineStatuses ?? [];
-    const branch = IGNORED_BRANCHES[line.id];
-    if (!branch)
-        return statuses;
-    const kept = statuses.filter(s => !onIgnoredBranchOnly(s, branch));
-    if (kept.length === 0)
-        return [{statusSeverity: 10, statusSeverityDescription: 'Good Service'}];
-    return kept;
+// The places (indexes in stretch.stops) where a part of the line touches the stretch.
+// It touches when it has two or more of the stretch's stations, or when all its stations are
+// on the stretch. So a problem from Acton Town to Uxbridge does not touch Earl's Court →
+// Hounslow Central, although Acton Town is on both: the trains on the stretch still run.
+function touches(section, stretch) {
+    const hit = new Set();
+    let all = true;
+    for (const id of section) {
+        const i = stretch.stops.indexOf(id);
+        if (i < 0)
+            all = false;
+        else
+            hit.add(i);
+    }
+    return hit.size >= 2 || (all && hit.size > 0) ? hit : new Set();
+}
+
+// One status against the stretches: {shown, hits: [{stretch, stops: Set of indexes}]}.
+// A status without station data is shown, so that no problem is missed.
+function checkStatus(status, stretches) {
+    const sections = affectedSections(status);
+    if (!sections)
+        return {shown: true, hits: []};
+    const hits = [];
+    for (const stretch of stretches) {
+        const stops = new Set();
+        for (const section of sections)
+            touches(section, stretch).forEach(i => stops.add(i));
+        if (stops.size > 0)
+            hits.push({stretch, stops});
+    }
+    return {shown: hits.length > 0, hits};
+}
+
+function summary(statuses, lineName) {
+    return {
+        level: worst(statuses.map(s => level(s.statusSeverity))),
+        status: [...new Set(statuses.map(s => s.statusSeverityDescription))].join(', ') || 'Unknown',
+        reasons: [...new Set(statuses
+            .map(s => s.reason)
+            .filter(Boolean)
+            .map(r => cleanReason(r, lineName)))],
+    };
 }
 
 // Selected lines first (in the order of the selection), then A to Z.
@@ -185,25 +285,41 @@ export function sortLines(lines, selected = DEFAULT_LINES) {
     return lines.sort((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name));
 }
 
-// The API answer → [{id, name, level, status, reasons}], selected lines first, then A to Z.
-// A line can have more than one status, for example "Part Closure" and "Minor Delays".
-export function parseLines(json, selected = DEFAULT_LINES) {
+// The API answer → [{id, name, level, status, reasons, stretches, hits, skipped}],
+// selected lines first, then A to Z. A line can have more than one status, for example
+// "Part Closure" and "Minor Delays".
+// stretches (line ID → [stretch], see activeStretches): problems that miss all the stretches
+// of their line do not count. They are in `skipped` ({level, status, reasons} or null).
+// hits: per stretch with a problem, {name, stops, hit: [index, ...], level}.
+export function parseLines(json, selected = DEFAULT_LINES, stretches = {}) {
     const lines = json.map(line => {
-        const statuses = relevantStatuses(line);
-        const descriptions = [...new Set(statuses.map(s => s.statusSeverityDescription))];
-        const reasons = [...new Set(statuses
-            .map(s => s.reason)
-            .filter(Boolean)
-            .map(r => cleanReason(r, line.name)))];
-        const worst = statuses
-            .map(s => level(s.statusSeverity))
-            .reduce((a, b) => (LEVEL_RANK[b] > LEVEL_RANK[a] ? b : a), 'good');
+        const statuses = line.lineStatuses ?? [];
+        const own = stretches[line.id] ?? [];
+        const shown = [];
+        const skipped = [];
+        const hits = new Map(); // stretch → {name, stops, hit: Set, level}
+        for (const status of statuses) {
+            if (own.length === 0 || level(status.statusSeverity) === 'good') {
+                shown.push(status);
+                continue;
+            }
+            const check = checkStatus(status, own);
+            (check.shown ? shown : skipped).push(status);
+            for (const {stretch, stops} of check.hits) {
+                const entry = hits.get(stretch) ??
+                    {name: stretch.name, stops: stretch.stops, hit: new Set(), level: 'good'};
+                stops.forEach(i => entry.hit.add(i));
+                entry.level = worst([entry.level, level(status.statusSeverity)]);
+                hits.set(stretch, entry);
+            }
+        }
         return {
             id: line.id,
             name: line.name,
-            level: worst,
-            status: descriptions.join(', ') || 'Unknown',
-            reasons,
+            ...summary(shown.length ? shown : [GOOD_SERVICE], line.name),
+            stretches: own.map(s => s.name),
+            hits: [...hits.values()].map(h => ({...h, hit: [...h.hit].sort((a, b) => a - b)})),
+            skipped: skipped.length ? summary(skipped, line.name) : null,
         };
     });
     return sortLines(lines, selected);
@@ -237,25 +353,27 @@ function getJson(session, url, cancellable, callback) {
 }
 
 // GET the status. Calls back with one object:
-// {lines, raw} on success, {error} on failure, {cancelled: true} when cancelled.
-// `raw` is the API answer as JSON text, for the cache.
+// {lines, json, raw} on success, {error} on failure, {cancelled: true} when cancelled.
+// `json` is the API answer (to filter again when the config changes), `raw` the same as
+// JSON text, for the cache. `config`: see loadConfig.
 //
 // 1. The status of all lines, without station data (small answer).
-// 2. For each line with an ignored branch and a problem: its status with station data.
+// 2. For each line with stretches and a problem: its status with station data.
 //    If this fails, the line keeps the status from step 1, so that the problem shows.
-export function fetchLines(session, cancellable, callback) {
+export function fetchLines(session, cancellable, config, callback) {
+    const stretches = activeStretches(config);
     getJson(session, STATUS_URL, cancellable, summary => {
         if (!summary.json) {
             callback(summary);
             return;
         }
         const json = summary.json;
-        const toDetail = json.filter(line => IGNORED_BRANCHES[line.id] &&
+        const toDetail = json.filter(line => stretches[line.id] &&
             (line.lineStatuses ?? []).some(s => level(s.statusSeverity) !== 'good'));
 
         const finish = () => {
             try {
-                callback({lines: parseLines(json), raw: JSON.stringify(json)});
+                callback({lines: parseLines(json, config.lines, stretches), json, raw: JSON.stringify(json)});
             } catch (e) {
                 callback({error: `TfL API: bad answer (${e.message})`});
             }
@@ -280,6 +398,19 @@ export function fetchLines(session, cancellable, callback) {
             });
         };
         next(0);
+    });
+}
+
+// GET the stations and routes of a line. Calls back with {route} (see parseRoute),
+// {error} or {cancelled: true}.
+export function fetchRoute(session, lineId, cancellable, callback) {
+    getJson(session, routeUrl(lineId), cancellable, answer => {
+        if (!answer.json) {
+            callback(answer);
+            return;
+        }
+        const route = parseRoute(answer.json);
+        callback(route.routes.length ? {route} : {error: 'TfL API: no stations for this line'});
     });
 }
 

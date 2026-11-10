@@ -111,3 +111,166 @@
 .tfl-chip:checked {
   font-weight: bold;
 }
+
+/* Stretches: problems on and off your stretches. */
+.tfl-dim {
+  opacity: 0.6;
+}
+
+.tfl-ok {
+  color: #57e389;
+  font-weight: bold;
+  background-color: rgba(87, 227, 137, 0.16);
+  border-radius: 99px;
+  padding: 2px 6px;
+  margin-right: 10px;
+}
+
+.tfl-clear {
+  font-weight: bold;
+}
+
+.tfl-tag {
+  font-size: smaller;
+  font-weight: bold;
+  padding: 2px 8px;
+  border-radius: 99px;
+  margin: 6px 0 0 18px;
+}
+
+.tfl-tag-minor {
+  color: #f6e27a;
+  background-color: rgba(246, 211, 45, 0.13);
+}
+
+.tfl-tag-severe {
+  color: #ffb3b3;
+  background-color: rgba(255, 122, 122, 0.14);
+}
+
+.tfl-tag-miss {
+  color: #a5a5ad;
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+.tfl-strip {
+  width: 380px;
+  margin: 8px 0 2px 18px;
+  padding: 8px 10px 4px 10px;
+  border-radius: 8px;
+  background-color: rgba(0, 0, 0, 0.22);
+}
+
+.tfl-seg {
+  height: 4px;
+  margin-right: 2px;
+  border-radius: 2px;
+}
+
+.tfl-strip-end {
+  color: #a5a5ad;
+  font-size: 9pt;
+  margin-top: 3px;
+}
+
+/* Stretch editor. */
+.tfl-editor {
+  padding: 2px 0 4px 0;
+  min-width: 400px;
+}
+
+.tfl-editor-line {
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
+
+.tfl-switch-button {
+  margin-left: 8px;
+}
+
+.tfl-stretch {
+  margin: 2px 0 2px 18px;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  font-size: smaller;
+  spacing: 8px;
+}
+
+.tfl-stretch-off {
+  color: #9a9a9a;
+}
+
+.tfl-x {
+  padding: 1px 6px;
+  border-radius: 99px;
+  color: #a5a5ad;
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.tfl-x:hover,
+.tfl-x:focus {
+  color: #ffffff;
+  background-color: rgba(255, 122, 122, 0.4);
+}
+
+.tfl-add {
+  margin-left: 18px;
+  border-style: dashed;
+}
+
+.tfl-adder {
+  margin: 4px 0 4px 18px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(59, 123, 255, 0.5);
+  background-color: rgba(255, 255, 255, 0.04);
+  spacing: 6px;
+}
+
+.tfl-entry {
+  min-width: 150px;
+  font-size: smaller;
+}
+
+.tfl-arrow {
+  color: #a5a5ad;
+  margin: 0 6px;
+}
+
+.tfl-suggestion {
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: smaller;
+}
+
+.tfl-suggestion:hover,
+.tfl-suggestion:focus {
+  background-color: rgba(53, 132, 228, 0.35);
+}
+
+.tfl-adder-buttons {
+  spacing: 6px;
+}
+
+.tfl-btn {
+  padding: 4px 12px;
+  border-radius: 7px;
+  font-size: smaller;
+  font-weight: bold;
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.tfl-btn:hover,
+.tfl-btn:focus {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+.tfl-btn-primary {
+  background-color: #3584e4;
+}
+
+.tfl-btn-primary:hover,
+.tfl-btn-primary:focus {
+  background-color: #4a92eb;
+}
