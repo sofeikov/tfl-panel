@@ -2,7 +2,7 @@
   padding: 0 4px;
 }
 
-/* Top bar: line name on the line colour. */
+/* Top bar: line name on the line colour (text colour is set per line). */
 .tfl-pill {
   color: #ffffff;
   font-weight: bold;
@@ -82,4 +82,32 @@
 .tfl-error {
   color: #ff7a7a;
   font-size: smaller;
+}
+
+/* Line picker. */
+.tfl-picker-title {
+  color: #9a9a9a;
+  font-size: smaller;
+}
+
+.tfl-picker {
+  padding: 2px 0 4px 0;
+}
+
+.tfl-chip {
+  margin: 2px;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  color: #c0bfbc;
+  font-size: smaller;
+}
+
+.tfl-chip:hover,
+.tfl-chip:focus {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.tfl-chip:checked {
+  font-weight: bold;
 }

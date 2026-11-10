@@ -8,8 +8,9 @@ import Soup from 'gi://Soup?version=3.0';
 export const STATUS_URL = 'https://api.tfl.gov.uk/Line/Mode/tube/Status';
 export const PAGE_URL = 'https://tfl.gov.uk/tube-dlr-overground/status/';
 
-// These lines come first in the menu and show in the top bar.
-export const PINNED = ['piccadilly', 'district'];
+// The lines shown by default. The user can change them in the menu (see config below).
+// Selected lines come first in the menu and show in the top bar.
+export const DEFAULT_LINES = ['piccadilly', 'district'];
 
 // TfL line colours.
 export const LINE_COLOURS = {
@@ -26,10 +27,69 @@ export const LINE_COLOURS = {
     'waterloo-city': '#95CDBA',
 };
 
-export const SHORT_NAMES = {
-    'piccadilly': 'Picc',
-    'district': 'Dist',
+// All tube lines, in the order of the line picker.
+export const LINE_NAMES = {
+    'bakerloo': 'Bakerloo',
+    'central': 'Central',
+    'circle': 'Circle',
+    'district': 'District',
+    'hammersmith-city': 'Hammersmith & City',
+    'jubilee': 'Jubilee',
+    'metropolitan': 'Metropolitan',
+    'northern': 'Northern',
+    'piccadilly': 'Piccadilly',
+    'victoria': 'Victoria',
+    'waterloo-city': 'Waterloo & City',
 };
+
+// Short names for the top bar.
+export const SHORT_NAMES = {
+    'bakerloo': 'Bak',
+    'central': 'Cen',
+    'circle': 'Cir',
+    'district': 'Dist',
+    'hammersmith-city': 'H&C',
+    'jubilee': 'Jub',
+    'metropolitan': 'Met',
+    'northern': 'Nor',
+    'piccadilly': 'Picc',
+    'victoria': 'Vic',
+    'waterloo-city': 'W&C',
+};
+
+// Lines whose colour is too light for white text.
+export const DARK_TEXT = new Set(['circle', 'hammersmith-city', 'waterloo-city', 'jubilee']);
+
+// The chosen lines are saved in ~/.config/tfl-panel/config.json as {"lines": [...]}.
+// A missing or broken file means the default lines.
+export const CONFIG_FILE = GLib.build_filenamev([GLib.get_user_config_dir(), 'tfl-panel', 'config.json']);
+
+// Keep known line IDs only, once each. Anything else gives the default lines.
+export function cleanSelection(ids) {
+    if (!Array.isArray(ids))
+        return [...DEFAULT_LINES];
+    return [...new Set(ids.filter(id => id in LINE_NAMES))];
+}
+
+export function loadSelection(file = CONFIG_FILE) {
+    try {
+        const [ok, bytes] = GLib.file_get_contents(file);
+        if (ok)
+            return cleanSelection(JSON.parse(new TextDecoder().decode(bytes)).lines);
+    } catch (e) {
+        // No config yet.
+    }
+    return [...DEFAULT_LINES];
+}
+
+export function saveSelection(ids, file = CONFIG_FILE) {
+    try {
+        GLib.mkdir_with_parents(GLib.path_get_dirname(file), 0o755);
+        GLib.file_set_contents(file, `${JSON.stringify({lines: ids}, null, 2)}\n`);
+    } catch (e) {
+        console.warn(`TfL Panel: cannot save ${file}: ${e.message}`);
+    }
+}
 
 // Branches you do not care about. A disruption on such a line is not shown when all the
 // stations it affects are on the branch (the junction station may be in the list too).
@@ -116,9 +176,18 @@ function relevantStatuses(line) {
     return kept;
 }
 
-// The API answer → [{id, name, level, status, reasons}], pinned lines first, then A to Z.
+// Selected lines first (in the order of the selection), then A to Z.
+export function sortLines(lines, selected = DEFAULT_LINES) {
+    const rank = id => {
+        const i = selected.indexOf(id);
+        return i === -1 ? selected.length : i;
+    };
+    return lines.sort((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name));
+}
+
+// The API answer → [{id, name, level, status, reasons}], selected lines first, then A to Z.
 // A line can have more than one status, for example "Part Closure" and "Minor Delays".
-export function parseLines(json) {
+export function parseLines(json, selected = DEFAULT_LINES) {
     const lines = json.map(line => {
         const statuses = relevantStatuses(line);
         const descriptions = [...new Set(statuses.map(s => s.statusSeverityDescription))];
@@ -137,12 +206,7 @@ export function parseLines(json) {
             reasons,
         };
     });
-    const pinRank = id => {
-        const i = PINNED.indexOf(id);
-        return i === -1 ? PINNED.length : i;
-    };
-    lines.sort((a, b) => pinRank(a.id) - pinRank(b.id) || a.name.localeCompare(b.name));
-    return lines;
+    return sortLines(lines, selected);
 }
 
 // GET a URL and parse the JSON. Calls back with {json} or {error} or {cancelled: true}.

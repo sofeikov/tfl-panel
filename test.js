@@ -66,6 +66,25 @@ const mixed = picc(
     delay({affectedRoutes: [route(ID.earlsCourt)]}));
 check(mixed.level === 'minor' && mixed.status === 'Minor Delays', 'only the Uxbridge status is dropped');
 
+// Line selection.
+check(Tfl.cleanSelection(['victoria', 'nope', 'victoria', 'district']).join() === 'victoria,district',
+    'selection: unknown and repeated IDs dropped, order kept');
+check(Tfl.cleanSelection(undefined).join() === 'piccadilly,district', 'selection: default when missing');
+check(Tfl.cleanSelection([]).length === 0, 'selection: empty is allowed');
+check(Tfl.parseLines(sample, ['victoria']).map(l => l.id).join() === 'victoria,district,piccadilly',
+    'selected line first, then A to Z');
+check(Object.keys(Tfl.LINE_NAMES).every(id => id in Tfl.LINE_COLOURS && id in Tfl.SHORT_NAMES),
+    'every line has a colour and a short name');
+{
+    const [, file] = GLib.file_open_tmp('tfl-config-XXXXXX');
+    Tfl.saveSelection(['northern', 'central'], file);
+    check(Tfl.loadSelection(file).join() === 'northern,central', 'selection: saved and loaded');
+    GLib.file_set_contents(file, 'not json');
+    check(Tfl.loadSelection(file).join() === 'piccadilly,district', 'selection: broken file gives default');
+    GLib.unlink(file);
+    check(Tfl.loadSelection(file).join() === 'piccadilly,district', 'selection: missing file gives default');
+}
+
 // Live fetch.
 const loop = new GLib.MainLoop(null, false);
 let exitCode = 0;
@@ -75,7 +94,7 @@ Tfl.fetchLines(Tfl.newSession(), null, result => {
         exitCode = 1;
     } else {
         for (const l of result.lines) {
-            const pin = Tfl.PINNED.includes(l.id) ? '*' : ' ';
+            const pin = Tfl.loadSelection().includes(l.id) ? '*' : ' ';
             print(`${pin} ${l.name.padEnd(20)} ${l.level.padEnd(7)} ${l.status}`);
             for (const r of l.reasons)
                 print(`      ${r}`);

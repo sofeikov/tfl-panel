@@ -34,6 +34,8 @@ class TflIndicator extends PanelMenu.Button {
         this._timerId = 0;
         this._cancellable = null;
         this._session = Tfl.newSession();
+        this._selected = Tfl.loadSelection(); // Line IDs, in the order shown.
+        this._chips = new Map(); // Line ID → chip button in the line picker.
 
         this._box = new St.BoxLayout({style_class: 'tfl-panel-box', y_align: Clutter.ActorAlign.CENTER});
         this.add_child(this._box);
@@ -42,6 +44,14 @@ class TflIndicator extends PanelMenu.Button {
             if (open && this._isStale())
                 this._refresh();
         });
+
+        // The menu: status (rebuilt on every update), actions, line picker (built once,
+        // so that it stays open while lines are toggled).
+        this._status = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(this._status);
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this._addActions();
+        this._addPicker();
 
         this._loadCache();
         this._render();
@@ -54,7 +64,7 @@ class TflIndicator extends PanelMenu.Button {
             if (!ok)
                 return;
             const cache = JSON.parse(new TextDecoder().decode(bytes));
-            this._lines = Tfl.parseLines(cache.lines);
+            this._lines = Tfl.parseLines(cache.lines, this._selected);
             this._fetchedAt = GLib.DateTime.new_from_iso8601(cache.fetched_at, null);
         } catch (e) {
             // No cache yet. The first fetch creates it.
@@ -101,7 +111,7 @@ class TflIndicator extends PanelMenu.Button {
                 this._schedule(RETRY_SECONDS);
             } else {
                 this._error = null;
-                this._lines = result.lines;
+                this._lines = Tfl.sortLines(result.lines, this._selected);
                 this._fetchedAt = GLib.DateTime.new_now_utc();
                 this._saveCache(result.raw);
                 this._schedule(REFRESH_SECONDS);
@@ -110,7 +120,7 @@ class TflIndicator extends PanelMenu.Button {
         });
     }
 
-    // Top bar: one coloured pill per pinned line with a problem, with its status symbol,
+    // Top bar: one coloured pill per selected line with a problem, with its status symbol,
     // then "+N" when N other lines have problems. Lines with good service are not shown.
     // With no problems at all, only "TfL" shows.
     _renderPanel() {
@@ -130,14 +140,15 @@ class TflIndicator extends PanelMenu.Button {
                 y_align: Clutter.ActorAlign.CENTER,
             }));
         }
-        for (const id of Tfl.PINNED) {
+        for (const id of this._selected) {
             const line = problems.find(l => l.id === id);
             if (!line)
                 continue;
             this._box.add_child(new St.Label({
                 text: Tfl.SHORT_NAMES[id] ?? line.name,
                 style_class: 'tfl-pill',
-                style: `background-color: ${Tfl.LINE_COLOURS[id] ?? '#555555'};`,
+                style: `background-color: ${Tfl.LINE_COLOURS[id] ?? '#555555'}; ` +
+                    `color: ${Tfl.DARK_TEXT.has(id) ? '#1a1a1a' : '#ffffff'};`,
                 y_align: Clutter.ActorAlign.CENTER,
             }));
             this._box.add_child(new St.Label({
@@ -146,7 +157,7 @@ class TflIndicator extends PanelMenu.Button {
                 y_align: Clutter.ActorAlign.CENTER,
             }));
         }
-        const others = problems.filter(l => !Tfl.PINNED.includes(l.id));
+        const others = problems.filter(l => !this._selected.includes(l.id));
         if (others.length > 0) {
             const worst = others.some(l => l.level === 'severe') ? 'severe' : 'minor';
             this._box.add_child(new St.Label({
@@ -168,12 +179,12 @@ class TflIndicator extends PanelMenu.Button {
         const item = new PopupMenu.PopupMenuItem(text, {reactive: false, can_focus: false});
         if (styleClass)
             item.label.add_style_class_name(styleClass);
-        this.menu.addMenuItem(item);
+        this._status.addMenuItem(item);
         return item;
     }
 
     // One line: colour bar, name, status on the right, then the reasons (wrapped).
-    _addLine(line, pinned) {
+    _addLine(line, selected) {
         const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
         const column = new St.BoxLayout({vertical: true, x_expand: true});
         const row = new St.BoxLayout({x_expand: true});
@@ -184,7 +195,7 @@ class TflIndicator extends PanelMenu.Button {
         }));
         row.add_child(new St.Label({
             text: line.name,
-            style_class: pinned ? 'tfl-name tfl-name-pinned' : 'tfl-name',
+            style_class: selected ? 'tfl-name tfl-name-pinned' : 'tfl-name',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         }));
@@ -202,32 +213,90 @@ class TflIndicator extends PanelMenu.Button {
             column.add_child(label);
         }
         item.add_child(column);
-        this.menu.addMenuItem(item);
+        this._status.addMenuItem(item);
     }
 
     _render() {
         this._renderPanel();
-        this.menu.removeAll();
+        this._status.removeAll();
 
         if (!this._lines) {
             this._addText(this._error ?? 'Loading…', this._error ? 'tfl-error' : null);
-            this._addActions();
             return;
         }
 
-        // Only lines with problems, pinned lines first.
+        // Only lines with problems, selected lines first.
         const problems = this._lines.filter(l => l.level !== 'good');
         if (problems.length === 0)
             this._addText('No disruptions on the tube', 'tfl-heading');
         for (const line of problems)
-            this._addLine(line, Tfl.PINNED.includes(line.id));
+            this._addLine(line, this._selected.includes(line.id));
 
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         if (this._error)
             this._addText(`Last fetch failed: ${this._error}`, 'tfl-error');
         if (this._fetchedAt)
             this._addText(`Updated ${this._fetchedAt.to_local().format('%d %b %H:%M')}`, 'tfl-muted');
-        this._addActions();
+    }
+
+    // The line picker: a collapsed "Lines" row at the bottom of the menu. Opening it shows
+    // one chip per line, two columns, in the line colour when selected. A click toggles
+    // the line at once and saves it. The menu stays open.
+    _addPicker() {
+        this._picker = new PopupMenu.PopupSubMenuMenuItem('', false);
+        this._picker.label.add_style_class_name('tfl-picker-title');
+        this.menu.addMenuItem(this._picker);
+
+        const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        const column = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'tfl-picker'});
+        const ids = Object.keys(Tfl.LINE_NAMES);
+        for (let i = 0; i < ids.length; i += 2) {
+            const row = new St.BoxLayout({x_expand: true});
+            row.layout_manager.homogeneous = true; // Same width for all chips.
+            for (const id of ids.slice(i, i + 2)) {
+                const chip = new St.Button({
+                    label: Tfl.LINE_NAMES[id],
+                    style_class: 'tfl-chip',
+                    x_expand: true,
+                    can_focus: true,
+                    accessible_name: Tfl.LINE_NAMES[id],
+                });
+                chip.connect('clicked', () => this._toggleLine(id));
+                this._chips.set(id, chip);
+                row.add_child(chip);
+            }
+            column.add_child(row);
+        }
+
+        item.add_child(column);
+        this._picker.menu.addMenuItem(item);
+        this._updatePicker();
+    }
+
+    _updatePicker() {
+        for (const [id, chip] of this._chips) {
+            const on = this._selected.includes(id);
+            const colour = Tfl.LINE_COLOURS[id] ?? '#555555';
+            const text = Tfl.DARK_TEXT.has(id) ? '#1a1a1a' : '#ffffff';
+            chip.style = on ? `background-color: ${colour}; border-color: ${colour}; color: ${text};` : '';
+            chip.checked = on;
+        }
+        const names = this._selected.map(id => Tfl.SHORT_NAMES[id] ?? id);
+        this._picker.label.text = `Lines: ${names.length ? names.join(', ') : 'none'}`;
+    }
+
+    _toggleLine(id) {
+        this._setSelection(this._selected.includes(id)
+            ? this._selected.filter(x => x !== id)
+            : [...this._selected, id]);
+    }
+
+    _setSelection(ids) {
+        this._selected = ids;
+        Tfl.saveSelection(ids);
+        if (this._lines)
+            Tfl.sortLines(this._lines, ids);
+        this._updatePicker();
+        this._render();
     }
 
     _addActions() {

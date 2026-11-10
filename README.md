@@ -1,13 +1,13 @@
 # TfL Panel
 
-GNOME Shell extension. It shows the London Underground line status in the top bar. Piccadilly and District are pinned at the top.
+GNOME Shell extension. It shows the London Underground line status in the top bar. You choose which lines to follow (Piccadilly and District by default).
 
 ## What it shows
 
 Lines with good service are not shown.
 
-- Top bar: a pill in the line colour for each pinned line with a problem, then its status. Amber ! = minor problems, red ✕ = severe problems (severe delays, suspension, closure). `+N` = N other lines have problems. The colour of `+N` is the worst of these lines. With no problems on any line, only a grey "TfL" shows.
-- Menu: only the lines with problems, pinned lines first (in bold). Each line has its colour, its status, and the TfL reason text. With no problems on any line, the menu says "No disruptions on the tube".
+- Top bar: a pill in the line colour for each chosen line with a problem, then its status. Amber ! = minor problems, red ✕ = severe problems (severe delays, suspension, closure). `+N` = N other lines have problems. The colour of `+N` is the worst of these lines. With no problems on any line, only a grey "TfL" shows.
+- Menu: only the lines with problems, chosen lines first (in bold). Each line has its colour, its status, and the TfL reason text. With no problems on any line, the menu says "No disruptions on the tube".
 - Piccadilly: a problem only on the Uxbridge branch (Ealing Common to Uxbridge, from Acton Town) is not shown. A problem on the Heathrow branch, at Acton Town, or on the shared part from Acton Town to Cockfosters is shown.
 - "Open TfL status page" opens https://tfl.gov.uk/tube-dlr-overground/status/.
 
@@ -17,7 +17,13 @@ Lines with good service are not shown.
 - A line can have more than one status, for example "Part Closure, Minor Delays". The worst one sets the colour.
 - Severity groups: `level()` in `extension/tfl.js`.
 - Ignored branches: `IGNORED_BRANCHES` in `extension/tfl.js`. For each line: the branch stations and the junction. A status is dropped when all the stations it affects are branch stations or the junction. The plain status answer has no station data, so when Piccadilly has a problem the extension also gets `https://api.tfl.gov.uk/Line/piccadilly/Status?detail=true`. If that request fails, or a status has no station data, the problem is shown.
-- Pinned lines: `PINNED` in `extension/tfl.js`. Give the TfL line IDs (`piccadilly`, `district`, `victoria`, `hammersmith-city`, ...). Short top-bar names: `SHORT_NAMES`.
+- Chosen lines: see "Choosing lines". Default: `DEFAULT_LINES` in `extension/tfl.js`. Short top-bar names: `SHORT_NAMES`.
+
+## Choosing lines
+
+Open the menu and click **Lines: …** at the bottom. It opens a grid with the 11 tube lines. A click on a line turns it on (line colour) or off. It takes effect at once and the menu stays open, so you can change several lines. The row is closed by default, so it stays out of the way.
+
+The choice is saved in `~/.config/tfl-panel/config.json`, for example `{"lines": ["piccadilly", "district"]}`. The order is the order of the pills in the top bar. A missing or broken file means the default lines. You can edit the file by hand, but the extension only reads it at login.
 
 ## How it works
 
@@ -46,7 +52,7 @@ gsettings set org.gnome.shell disable-user-extensions false
 gjs -m test.js
 ```
 
-This checks the parser and the Uxbridge branch filter with fixed answers, then gets the live status and prints it. Pinned lines have a `*`.
+This checks the parser and the Uxbridge branch filter with fixed answers, then gets the live status and prints it. Chosen lines have a `*`.
 
 ## Remove
 

@@ -1,7 +1,7 @@
 {
   "uuid": "tfl-panel@sofeikov",
   "name": "TfL Panel",
-  "description": "Shows the London Underground line status from the TfL API. Piccadilly and District are pinned at the top.",
+  "description": "Shows the London Underground line status from the TfL API. Choose which lines to follow (Piccadilly and District by default).",
   "shell-version": ["45", "46", "47", "48", "49", "50"],
   "url": "https://api.tfl.gov.uk",
   "version": 1
