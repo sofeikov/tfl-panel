@@ -6,7 +6,7 @@ GNOME Shell extension. It shows the London Underground line status in the top ba
 
 Lines with good service are not shown.
 
-- Top bar: a pill in the line colour for each chosen line with a problem, then its status. Amber ! = minor problems, red ✕ = severe problems (severe delays, suspension, closure). `+N` = N other lines have problems. The colour of `+N` is the worst of these lines. With no problems on any line, only a grey "TfL" shows.
+- Top bar: a pill in the line colour for each chosen line with a problem, then its status. Amber ! = minor problems, red ✕ = severe problems (severe delays, suspension, closure). `+N` = N other lines have problems. The colour of `+N` is the worst of these lines. With no problems on any line, only a grey "TfL" shows. You can limit the problems on your lines to severe ones only, see "Choosing the alert level".
 - Menu: only the lines with problems, chosen lines first (in bold). Each line has its colour, its status, and the TfL reason text. With no problems on any line, the menu says "No disruptions on the tube". With no problems on your lines, it says "Your lines are clear" (or "Your stretches are clear").
 - Stretches: for a chosen line you can watch only the parts you ride, for example Earl's Court → Hounslow Central on the Piccadilly line. Then a problem on that line counts only when it touches one of your stretches. See "Choosing stretches".
 - "Open TfL status page" opens https://tfl.gov.uk/tube-dlr-overground/status/.
@@ -25,6 +25,17 @@ Lines with good service are not shown.
 Open the menu and click **Lines: …** at the bottom. It opens a grid with the 11 tube lines. A click on a line turns it on (line colour) or off. It takes effect at once and the menu stays open, so you can change several lines. The row is closed by default, so it stays out of the way.
 
 The choice is saved in `~/.config/tfl-panel/config.json`, for example `{"lines": ["piccadilly", "district"]}`. The order is the order of the pills in the top bar. A missing or broken file means the default lines and no stretches. You can edit the file by hand, but the extension only reads it at login.
+
+## Choosing the alert level
+
+Open the menu and click **Top bar: …** at the bottom. Two options:
+
+- **All alerts** (default): the top bar shows every problem on your lines.
+- **Severe & closures**: the top bar shows only severe delays, suspensions and closures on your lines. Minor delays and other small changes are left out. A line with both a minor and a severe status still shows.
+
+This changes the top bar only. The menu always shows every problem, so you see the full picture when you open it. `+N` (other lines) is not changed. Stretches still apply first: a problem off your stretches never shows in the top bar.
+
+The choice is saved in the config file as `"alerts": "all"` or `"alerts": "severe"`.
 
 ## Choosing stretches
 

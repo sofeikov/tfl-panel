@@ -68,8 +68,17 @@ export const DARK_TEXT = new Set(['circle', 'hammersmith-city', 'waterloo-city',
 // stretches: per line, the parts of the line you ride. With stretches, a problem on that line
 //   shows only when it touches one of them. Stops are station IDs, in order, ends included.
 // wholeLine: lines whose stretches are kept but switched off.
-// A missing or broken file means the default lines and no stretches.
+// alerts: which problems on your lines show in the top bar. "all" (default) or "severe"
+//   (severe delays, suspensions and closures only). The menu always shows everything.
+// A missing or broken file means the default lines, no stretches and all alerts.
 export const CONFIG_FILE = GLib.build_filenamev([GLib.get_user_config_dir(), 'tfl-panel', 'config.json']);
+
+// The alert filters for the top bar: ID → label. See `alerts` in the config above.
+export const ALERT_FILTERS = {
+    all: 'All alerts',
+    severe: 'Severe & closures',
+};
+export const DEFAULT_ALERTS = 'all';
 
 // Keep known line IDs only, once each. Anything else gives the default lines.
 export function cleanSelection(ids) {
@@ -91,7 +100,8 @@ export function cleanConfig(json) {
             stretches[id] = kept.map(s => ({name: s.name, stops: [...s.stops]}));
     }
     const wholeLine = Array.isArray(json?.wholeLine) ? [...new Set(json.wholeLine.filter(id => id in LINE_NAMES))] : [];
-    return {lines: cleanSelection(json?.lines), stretches, wholeLine};
+    const alerts = json?.alerts in ALERT_FILTERS ? json.alerts : DEFAULT_ALERTS;
+    return {lines: cleanSelection(json?.lines), stretches, wholeLine, alerts};
 }
 
 export function loadConfig(file = CONFIG_FILE) {
@@ -203,6 +213,14 @@ export function level(severity) {
     if (SEVERE.has(severity))
         return 'severe';
     return 'minor';
+}
+
+// Whether a line with this level shows in the top bar with this alert filter.
+// A line with "Minor Delays" and "Part Closure" has level severe, so it shows with both filters.
+export function showsInPanel(lineLevel, alerts = DEFAULT_ALERTS) {
+    if (lineLevel === 'good')
+        return false;
+    return alerts === 'severe' ? lineLevel === 'severe' : true;
 }
 
 function worst(levels) {

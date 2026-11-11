@@ -74,6 +74,7 @@ class TflIndicator extends PanelMenu.Button {
         this._addActions();
         this._addPicker();
         this._addEditor();
+        this._addAlerts();
 
         this._loadCache();
         this._render();
@@ -159,8 +160,9 @@ class TflIndicator extends PanelMenu.Button {
     }
 
     // Top bar: one coloured pill per selected line with a problem, with its status symbol,
-    // then "+N" when N other lines have problems. Lines with good service, and problems
-    // off your stretches, are not shown. With no problems at all, only "TfL" shows.
+    // then "+N" when N other lines have problems. Lines with good service, problems
+    // off your stretches, and (with the "severe" alert filter) minor problems on your lines
+    // are not shown. With nothing to show, only "TfL" shows. The menu shows everything.
     _renderPanel() {
         this._box.destroy_all_children();
         if (!this._lines) {
@@ -170,8 +172,12 @@ class TflIndicator extends PanelMenu.Button {
             }));
             return;
         }
-        const problems = this._lines.filter(l => l.level !== 'good');
-        if (problems.length === 0) {
+        // Your lines: only the problems the alert filter lets through. Other lines: all problems.
+        const alerts = this._config.alerts;
+        const mine = this._lines.filter(l =>
+            this._selected.includes(l.id) && Tfl.showsInPanel(l.level, alerts));
+        const others = this._lines.filter(l => !this._selected.includes(l.id) && l.level !== 'good');
+        if (mine.length === 0 && others.length === 0) {
             this._box.add_child(new St.Label({
                 text: 'TfL',
                 style_class: 'tfl-quiet',
@@ -179,7 +185,7 @@ class TflIndicator extends PanelMenu.Button {
             }));
         }
         for (const id of this._selected) {
-            const line = problems.find(l => l.id === id);
+            const line = mine.find(l => l.id === id);
             if (!line)
                 continue;
             this._box.add_child(new St.Label({
@@ -195,7 +201,6 @@ class TflIndicator extends PanelMenu.Button {
                 y_align: Clutter.ActorAlign.CENTER,
             }));
         }
-        const others = problems.filter(l => !this._selected.includes(l.id));
         if (others.length > 0) {
             const worst = others.some(l => l.level === 'severe') ? 'severe' : 'minor';
             this._box.add_child(new St.Label({
@@ -417,6 +422,55 @@ class TflIndicator extends PanelMenu.Button {
         const after = Tfl.activeStretches(this._config);
         if (Object.keys(after).some(id => !before[id]))
             this._refresh();
+    }
+
+    // --- The alert filter -------------------------------------------------------------------
+    // A collapsed "Top bar: …" row at the bottom of the menu. Opening it shows one chip per
+    // option: all alerts, or severe delays, suspensions and closures only. It changes the top
+    // bar only. The menu always shows the full picture.
+
+    _addAlerts() {
+        this._alerts = new PopupMenu.PopupSubMenuMenuItem('', false);
+        this._alerts.label.add_style_class_name('tfl-picker-title');
+        this.menu.addMenuItem(this._alerts);
+
+        const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        const row = new St.BoxLayout({x_expand: true, style_class: 'tfl-picker'});
+        row.layout_manager.homogeneous = true;
+        this._alertChips = new Map();
+        for (const [id, label] of Object.entries(Tfl.ALERT_FILTERS)) {
+            const chip = new St.Button({
+                label,
+                style_class: 'tfl-chip',
+                x_expand: true,
+                can_focus: true,
+                accessible_name: `Top bar: ${label}`,
+            });
+            chip.connect('clicked', () => this._setAlerts(id));
+            this._alertChips.set(id, chip);
+            row.add_child(chip);
+        }
+        item.add_child(row);
+        this._alerts.menu.addMenuItem(item);
+        this._updateAlerts();
+    }
+
+    _updateAlerts() {
+        for (const [id, chip] of this._alertChips) {
+            const on = this._config.alerts === id;
+            chip.style = on
+                ? `background-color: ${STRETCH_COLOUR}; border-color: ${STRETCH_COLOUR}; color: #ffffff;`
+                : '';
+            chip.checked = on;
+        }
+        this._alerts.label.text = `Top bar: ${Tfl.ALERT_FILTERS[this._config.alerts]}`;
+    }
+
+    _setAlerts(alerts) {
+        if (alerts === this._config.alerts)
+            return;
+        this._setConfig({...this._config, alerts});
+        this._updateAlerts();
     }
 
     // --- The stretch editor ---------------------------------------------------------------

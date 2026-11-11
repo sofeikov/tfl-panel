@@ -118,13 +118,26 @@ check(Object.keys(Tfl.LINE_NAMES).every(id => id in Tfl.LINE_COLOURS && id in Tf
         'active: lines you do not follow show every problem');
     const empty = Tfl.cleanConfig(null);
     check(empty.lines.join() === 'piccadilly,district' && Object.keys(empty.stretches).length === 0 &&
-        empty.wholeLine.length === 0, 'config: default');
+        empty.wholeLine.length === 0 && empty.alerts === 'all', 'config: default');
+    check(Tfl.cleanConfig({alerts: 'severe'}).alerts === 'severe', 'config: severe alert filter kept');
+    check(Tfl.cleanConfig({alerts: 'nope'}).alerts === 'all', 'config: unknown alert filter gives all');
+
+    // The top bar alert filter.
+    check(Tfl.showsInPanel('minor', 'all') && Tfl.showsInPanel('severe', 'all'), 'alerts all: minor and severe show');
+    check(!Tfl.showsInPanel('minor', 'severe') && Tfl.showsInPanel('severe', 'severe'),
+        'alerts severe: only severe shows');
+    check(!Tfl.showsInPanel('good', 'all') && !Tfl.showsInPanel('good', 'severe'), 'alerts: good service never shows');
+    check(Tfl.showsInPanel('minor'), 'alerts: default is all');
+    check(Tfl.showsInPanel(parsed[1].level, 'severe'), 'alerts severe: minor delays + part closure still shows');
+    check(Tfl.ALERT_FILTERS[Tfl.DEFAULT_ALERTS] !== undefined, 'alerts: default is a known filter');
 
     const [, file] = GLib.file_open_tmp('tfl-config-XXXXXX');
     Tfl.saveConfig({...clean, lines: ['northern', 'piccadilly']}, file);
     const loaded = Tfl.loadConfig(file);
     check(loaded.lines.join() === 'northern,piccadilly' && loaded.stretches.piccadilly[0].stops.join() === mine.stops.join(),
         'config: saved and loaded');
+    Tfl.saveConfig({...clean, alerts: 'severe'}, file);
+    check(Tfl.loadConfig(file).alerts === 'severe', 'config: alert filter saved and loaded');
     GLib.file_set_contents(file, 'not json');
     check(Tfl.loadConfig(file).lines.join() === 'piccadilly,district', 'config: broken file gives default');
     GLib.unlink(file);
