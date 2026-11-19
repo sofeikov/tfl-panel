@@ -8,9 +8,10 @@ import Soup from 'gi://Soup?version=3.0';
 export const STATUS_URL = 'https://api.tfl.gov.uk/Line/Mode/tube/Status';
 export const PAGE_URL = 'https://tfl.gov.uk/tube-dlr-overground/status/';
 
-// The lines shown by default. The user can change them in the menu (see config below).
-// Selected lines come first in the menu and show in the top bar.
-export const DEFAULT_LINES = ['piccadilly', 'district'];
+// The lines shown by default: all of them (see LINE_NAMES). The user can change them in the
+// menu (see config below). Selected lines come first in the menu and show in the top bar.
+export const DEFAULT_LINES = ['bakerloo', 'central', 'circle', 'district', 'hammersmith-city', 'jubilee',
+    'metropolitan', 'northern', 'piccadilly', 'victoria', 'waterloo-city'];
 
 // TfL line colours.
 export const LINE_COLOURS = {
@@ -62,7 +63,7 @@ export const DARK_TEXT = new Set(['circle', 'hammersmith-city', 'waterloo-city',
 
 // The config is kept in GSettings (schema org.gnome.shell.extensions.tfl-panel), as a plain
 // object:
-//   {lines: ["piccadilly", "district"],
+//   {lines: ["piccadilly", "district", ...],
 //    stretches: {"piccadilly": [{"name": "Earl's Court → Hounslow Central", "stops": ["940GZZLUECT", ...]}]},
 //    wholeLine: [],
 //    alerts: "all"}

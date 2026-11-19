@@ -15,7 +15,7 @@ const sample = [
     ]},
     {id: 'piccadilly', name: 'Piccadilly', lineStatuses: [{statusSeverity: 10, statusSeverityDescription: 'Good Service'}]},
 ];
-const parsed = Tfl.parseLines(sample);
+const parsed = Tfl.parseLines(sample, ['piccadilly', 'district']);
 const check = (ok, what) => {
     if (!ok) {
         printerr(`FAIL: ${what}`);
@@ -99,7 +99,7 @@ check(free.level === 'minor' && free.skipped === null && free.hits.length === 0,
 // Config.
 check(Tfl.cleanSelection(['victoria', 'nope', 'victoria', 'district']).join() === 'victoria,district',
     'selection: unknown and repeated IDs dropped, order kept');
-check(Tfl.cleanSelection(undefined).join() === 'piccadilly,district', 'selection: default when missing');
+check(Tfl.cleanSelection(undefined).join() === Object.keys(Tfl.LINE_NAMES).join(), 'selection: default is all lines');
 check(Tfl.cleanSelection([]).length === 0, 'selection: empty is allowed');
 check(Tfl.parseLines(sample, ['victoria']).map(l => l.id).join() === 'victoria,district,piccadilly',
     'selected line first, then A to Z');
@@ -118,7 +118,7 @@ check(Object.keys(Tfl.LINE_NAMES).every(id => id in Tfl.LINE_COLOURS && id in Tf
     check(Object.keys(Tfl.activeStretches({...clean, lines: ['district']})).length === 0,
         'active: lines you do not follow show every problem');
     const empty = Tfl.cleanConfig(null);
-    check(empty.lines.join() === 'piccadilly,district' && Object.keys(empty.stretches).length === 0 &&
+    check(empty.lines.join() === Object.keys(Tfl.LINE_NAMES).join() && Object.keys(empty.stretches).length === 0 &&
         empty.wholeLine.length === 0 && empty.alerts === 'all', 'config: default');
     check(Tfl.cleanConfig({alerts: 'severe'}).alerts === 'severe', 'config: severe alert filter kept');
     check(Tfl.cleanConfig({alerts: 'nope'}).alerts === 'all', 'config: unknown alert filter gives all');
@@ -145,7 +145,7 @@ check(Object.keys(Tfl.LINE_NAMES).every(id => id in Tfl.LINE_COLOURS && id in Tf
     });
 
     let settings = newSettings();
-    check(Tfl.loadConfig(settings).lines.join() === 'piccadilly,district', 'settings: default lines');
+    check(Tfl.loadConfig(settings).lines.join() === Object.keys(Tfl.LINE_NAMES).join(), 'settings: default lines are all');
     check(Tfl.loadConfig(settings).alerts === 'all', 'settings: default alerts');
     Tfl.saveConfig({...clean, lines: ['northern', 'piccadilly']}, settings);
     const loaded = Tfl.loadConfig(settings);

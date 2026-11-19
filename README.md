@@ -1,6 +1,6 @@
 # TfL Panel
 
-GNOME Shell extension. It shows the London Underground line status in the top bar. You choose which lines to follow (Piccadilly and District by default).
+GNOME Shell extension. It shows the London Underground line status in the top bar. It follows all 11 tube lines by default; you can choose which lines to follow.
 
 ## What it shows
 

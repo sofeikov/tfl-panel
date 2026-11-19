@@ -3,7 +3,7 @@
   <schema id="org.gnome.shell.extensions.tfl-panel"
           path="/org/gnome/shell/extensions/tfl-panel/">
     <key name="lines" type="as">
-      <default>['piccadilly', 'district']</default>
+      <default>['bakerloo', 'central', 'circle', 'district', 'hammersmith-city', 'jubilee', 'metropolitan', 'northern', 'piccadilly', 'victoria', 'waterloo-city']</default>
       <summary>Followed tube lines</summary>
       <description>The line IDs (for example "piccadilly") to follow, in the order of the top bar pills.</description>
     </key>
