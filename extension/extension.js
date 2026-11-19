@@ -49,6 +49,7 @@ class TflIndicator extends PanelMenu.Button {
         this._refreshAgain = false;
         this._cancellable = null;
         this._routeCancellable = null;
+        this._ioCancellable = new Gio.Cancellable(); // Cache reads and writes.
         this._session = Tfl.newSession();
         this._config = Tfl.loadConfig(settings); // {lines, stretches, wholeLine, alerts}
         this._chips = new Map(); // Line ID → chip button in the line picker.
@@ -58,14 +59,14 @@ class TflIndicator extends PanelMenu.Button {
         this._box = new St.BoxLayout({style_class: 'tfl-panel-box', y_align: Clutter.ActorAlign.CENTER});
         this.add_child(this._box);
 
-        this.menu.connect('open-state-changed', (_menu, open) => {
+        this.menu.connectObject('open-state-changed', (_menu, open) => {
             if (open && this._isStale())
                 this._refresh();
             if (!open && this._adding) {
                 this._adding = null;
                 this._buildEditor();
             }
-        });
+        }, this);
 
         // The menu: status (rebuilt on every update), actions, line picker and stretch editor
         // (built once, so that they stay open while you change them).
@@ -86,28 +87,42 @@ class TflIndicator extends PanelMenu.Button {
         return this._config.lines;
     }
 
+    // The cache is read and written without blocking the shell.
     _loadCache() {
-        try {
-            const [ok, bytes] = GLib.file_get_contents(CACHE_FILE);
-            if (!ok)
-                return;
-            const cache = JSON.parse(new TextDecoder().decode(bytes));
-            this._json = cache.lines;
-            this._parse();
-            this._fetchedAt = GLib.DateTime.new_from_iso8601(cache.fetched_at, null);
-        } catch (e) {
-            // No cache yet. The first fetch creates it.
-        }
+        Gio.File.new_for_path(CACHE_FILE).load_contents_async(this._ioCancellable, (file, res) => {
+            try {
+                const [, bytes] = file.load_contents_finish(res);
+                const cache = JSON.parse(new TextDecoder().decode(bytes));
+                if (this._json)
+                    return; // A fetch finished first: its data is newer.
+                this._json = cache.lines;
+                this._parse();
+                this._fetchedAt = GLib.DateTime.new_from_iso8601(cache.fetched_at, null);
+                this._render();
+            } catch (e) {
+                // No cache yet, or cancelled. The first fetch creates it.
+            }
+        });
     }
 
     _saveCache(raw) {
         try {
             GLib.mkdir_with_parents(GLib.path_get_dirname(CACHE_FILE), 0o755);
-            const cache = `{"fetched_at": ${JSON.stringify(this._fetchedAt.format_iso8601())}, "lines": ${raw}}`;
-            GLib.file_set_contents(CACHE_FILE, cache);
         } catch (e) {
             console.warn(`TfL Panel: cannot save cache: ${e.message}`);
+            return;
         }
+        const cache = `{"fetched_at": ${JSON.stringify(this._fetchedAt.format_iso8601())}, "lines": ${raw}}`;
+        Gio.File.new_for_path(CACHE_FILE).replace_contents_bytes_async(
+            new TextEncoder().encode(cache), null, false, Gio.FileCreateFlags.NONE, this._ioCancellable,
+            (file, res) => {
+                try {
+                    file.replace_contents_finish(res);
+                } catch (e) {
+                    if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        console.warn(`TfL Panel: cannot save cache: ${e.message}`);
+                }
+            });
     }
 
     _parse() {
@@ -377,7 +392,7 @@ class TflIndicator extends PanelMenu.Button {
                     can_focus: true,
                     accessible_name: Tfl.LINE_NAMES[id],
                 });
-                chip.connect('clicked', () => this._toggleLine(id));
+                chip.connectObject('clicked', () => this._toggleLine(id), this);
                 this._chips.set(id, chip);
                 row.add_child(chip);
             }
@@ -447,7 +462,7 @@ class TflIndicator extends PanelMenu.Button {
                 can_focus: true,
                 accessible_name: `Top bar: ${label}`,
             });
-            chip.connect('clicked', () => this._setAlerts(id));
+            chip.connectObject('clicked', () => this._setAlerts(id), this);
             this._alertChips.set(id, chip);
             row.add_child(chip);
         }
@@ -529,7 +544,7 @@ class TflIndicator extends PanelMenu.Button {
             });
             if (stretches.length === 0)
                 button.opacity = 110;
-            button.connect('clicked', () => this._setWholeLine(id, !whole));
+            button.connectObject('clicked', () => this._setWholeLine(id, !whole), this);
             row.add_child(button);
             this._editorBox.add_child(row);
 
@@ -545,7 +560,7 @@ class TflIndicator extends PanelMenu.Button {
                     can_focus: true,
                     x_align: Clutter.ActorAlign.START,
                 });
-                add.connect('clicked', () => this._startAdding(id));
+                add.connectObject('clicked', () => this._startAdding(id), this);
                 this._editorBox.add_child(add);
             }
         }
@@ -568,7 +583,7 @@ class TflIndicator extends PanelMenu.Button {
             accessible_name: `Remove ${stretch.name}`,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        remove.connect('clicked', () => this._removeStretch(lineId, stretch));
+        remove.connectObject('clicked', () => this._removeStretch(lineId, stretch), this);
         chip.add_child(remove);
         return chip;
     }
@@ -630,13 +645,13 @@ class TflIndicator extends PanelMenu.Button {
         a.hint = new St.Label({style_class: 'tfl-muted', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         buttons.add_child(a.hint);
         const cancel = new St.Button({label: 'Cancel', style_class: 'tfl-btn', can_focus: true});
-        cancel.connect('clicked', () => {
+        cancel.connectObject('clicked', () => {
             this._adding = null;
             this._buildEditor();
-        });
+        }, this);
         buttons.add_child(cancel);
         a.addButton = new St.Button({label: 'Add stretch', style_class: 'tfl-btn tfl-btn-primary', can_focus: true});
-        a.addButton.connect('clicked', () => this._finishAdding());
+        a.addButton.connectObject('clicked', () => this._finishAdding(), this);
         buttons.add_child(a.addButton);
         box.add_child(buttons);
 
@@ -660,13 +675,13 @@ class TflIndicator extends PanelMenu.Button {
             can_focus: true,
             x_expand: true,
         });
-        entry.clutter_text.connect('key-focus-in', () => {
+        entry.clutter_text.connectObject('key-focus-in', () => {
             if (!this._adding)
                 return;
             this._adding.field = field;
             this._updateAdder();
-        });
-        entry.clutter_text.connect('text-changed', () => {
+        }, this);
+        entry.clutter_text.connectObject('text-changed', () => {
             const a = this._adding;
             if (!a || a.settingText)
                 return;
@@ -675,15 +690,15 @@ class TflIndicator extends PanelMenu.Button {
                 a.to = null;
             a.field = field;
             this._updateAdder();
-        });
+        }, this);
         // Enter takes the first suggestion.
-        entry.clutter_text.connect('activate', () => {
+        entry.clutter_text.connectObject('activate', () => {
             const first = this._adding?.options?.[0];
             if (first)
                 this._choose(field, first);
             else if (this._adding?.from && this._adding?.to)
                 this._finishAdding();
-        });
+        }, this);
         return entry;
     }
 
@@ -729,7 +744,7 @@ class TflIndicator extends PanelMenu.Button {
             if (option.count)
                 row.add_child(new St.Label({text: `${option.count} stations`, style_class: 'tfl-muted'}));
             button.set_child(row);
-            button.connect('clicked', () => this._choose(a.field, option));
+            button.connectObject('clicked', () => this._choose(a.field, option), this);
             a.suggestions.add_child(button);
         }
 
@@ -787,17 +802,17 @@ class TflIndicator extends PanelMenu.Button {
 
     _addActions() {
         const refresh = new PopupMenu.PopupMenuItem('Refresh now');
-        refresh.connect('activate', () => this._refresh());
+        refresh.connectObject('activate', () => this._refresh(), this);
         this.menu.addMenuItem(refresh);
 
         const open = new PopupMenu.PopupMenuItem('Open TfL status page');
-        open.connect('activate', () => {
+        open.connectObject('activate', () => {
             try {
                 Gio.AppInfo.launch_default_for_uri(Tfl.PAGE_URL, null);
             } catch (e) {
                 console.warn(`TfL Panel: cannot open ${Tfl.PAGE_URL}: ${e.message}`);
             }
-        });
+        }, this);
         this.menu.addMenuItem(open);
 
         // TfL's open data terms ask for this credit.
@@ -807,16 +822,19 @@ class TflIndicator extends PanelMenu.Button {
     }
 
     destroy() {
-        for (const id of [this._timerId, this._focusId]) {
-            if (id)
-                GLib.source_remove(id);
+        if (this._timerId) {
+            GLib.source_remove(this._timerId);
+            this._timerId = 0;
         }
-        this._timerId = 0;
-        this._focusId = 0;
-        for (const c of [this._cancellable, this._routeCancellable])
+        if (this._focusId) {
+            GLib.source_remove(this._focusId);
+            this._focusId = 0;
+        }
+        for (const c of [this._cancellable, this._routeCancellable, this._ioCancellable])
             c?.cancel();
         this._cancellable = null;
         this._routeCancellable = null;
+        this._ioCancellable = null;
         this._session?.abort();
         this._session = null;
         this._settings = null;
@@ -826,14 +844,22 @@ class TflIndicator extends PanelMenu.Button {
 
 export default class TflPanelExtension extends Extension {
     enable() {
-        const settings = this.getSettings();
-        Tfl.migrateLegacyConfig(settings);
-        this._indicator = new TflIndicator(settings);
-        Main.panel.addToStatusArea(this.uuid, this._indicator, 0, 'right');
+        this._settings = this.getSettings();
+        this._cancellable = new Gio.Cancellable();
+        // Import the config file of earlier versions first, then show the indicator.
+        Tfl.migrateLegacyConfig(this._settings, this._cancellable, () => {
+            if (!this._cancellable || this._cancellable.is_cancelled())
+                return; // Disabled in the meantime.
+            this._indicator = new TflIndicator(this._settings);
+            Main.panel.addToStatusArea(this.uuid, this._indicator, 0, 'right');
+        });
     }
 
     disable() {
+        this._cancellable?.cancel();
+        this._cancellable = null;
         this._indicator?.destroy();
         this._indicator = null;
+        this._settings = null;
     }
 }
