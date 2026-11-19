@@ -60,18 +60,24 @@ export const SHORT_NAMES = {
 // Lines whose colour is too light for white text.
 export const DARK_TEXT = new Set(['circle', 'hammersmith-city', 'waterloo-city', 'jubilee']);
 
-// The config is saved in ~/.config/tfl-panel/config.json, for example:
-//   {"lines": ["piccadilly", "district"],
-//    "stretches": {"piccadilly": [{"name": "Earl's Court → Hounslow Central", "stops": ["940GZZLUECT", ...]}]},
-//    "wholeLine": []}
+// The config is kept in GSettings (schema org.gnome.shell.extensions.tfl-panel), as a plain
+// object:
+//   {lines: ["piccadilly", "district"],
+//    stretches: {"piccadilly": [{"name": "Earl's Court → Hounslow Central", "stops": ["940GZZLUECT", ...]}]},
+//    wholeLine: [],
+//    alerts: "all"}
 // lines: the chosen lines, in the order of the top bar.
 // stretches: per line, the parts of the line you ride. With stretches, a problem on that line
 //   shows only when it touches one of them. Stops are station IDs, in order, ends included.
-// wholeLine: lines whose stretches are kept but switched off.
+//   Stored as JSON text in the `stretches` key.
+// wholeLine: lines whose stretches are kept but switched off (key `whole-line`).
 // alerts: which problems on your lines show in the top bar. "all" (default) or "severe"
 //   (severe delays, suspensions and closures only). The menu always shows everything.
-// A missing or broken file means the default lines, no stretches and all alerts.
-export const CONFIG_FILE = GLib.build_filenamev([GLib.get_user_config_dir(), 'tfl-panel', 'config.json']);
+// A missing or broken value means the default lines, no stretches and all alerts.
+export const SETTINGS_SCHEMA = 'org.gnome.shell.extensions.tfl-panel';
+
+// Versions up to now saved the config in this file. See migrateLegacyConfig.
+export const LEGACY_CONFIG_FILE = GLib.build_filenamev([GLib.get_user_config_dir(), 'tfl-panel', 'config.json']);
 
 // The alert filters for the top bar: ID → label. See `alerts` in the config above.
 export const ALERT_FILTERS = {
@@ -104,23 +110,47 @@ export function cleanConfig(json) {
     return {lines: cleanSelection(json?.lines), stretches, wholeLine, alerts};
 }
 
-export function loadConfig(file = CONFIG_FILE) {
+function parseJson(text) {
     try {
-        const [ok, bytes] = GLib.file_get_contents(file);
-        if (ok)
-            return cleanConfig(JSON.parse(new TextDecoder().decode(bytes)));
+        return JSON.parse(text);
     } catch (e) {
-        // No config yet.
+        return null;
     }
-    return cleanConfig(null);
 }
 
-export function saveConfig(config, file = CONFIG_FILE) {
+// Read the config from a Gio.Settings.
+export function loadConfig(settings) {
+    return cleanConfig({
+        lines: settings.get_strv('lines'),
+        stretches: parseJson(settings.get_string('stretches')),
+        wholeLine: settings.get_strv('whole-line'),
+        alerts: settings.get_string('alerts'),
+    });
+}
+
+export function saveConfig(config, settings) {
+    const clean = cleanConfig(config);
+    settings.set_strv('lines', clean.lines);
+    settings.set_string('stretches', JSON.stringify(clean.stretches));
+    settings.set_strv('whole-line', clean.wholeLine);
+    settings.set_string('alerts', clean.alerts);
+}
+
+// Earlier versions saved the config in ~/.config/tfl-panel/config.json. Import it once into
+// the settings, then rename the file to config.json.migrated so that it is not read again.
+// Returns true when a file was imported.
+export function migrateLegacyConfig(settings, file = LEGACY_CONFIG_FILE) {
     try {
-        GLib.mkdir_with_parents(GLib.path_get_dirname(file), 0o755);
-        GLib.file_set_contents(file, `${JSON.stringify(cleanConfig(config), null, 2)}\n`);
+        const [ok, bytes] = GLib.file_get_contents(file);
+        if (!ok)
+            return false;
+        const json = parseJson(new TextDecoder().decode(bytes));
+        if (json)
+            saveConfig(cleanConfig(json), settings);
+        GLib.rename(file, `${file}.migrated`);
+        return !!json;
     } catch (e) {
-        console.warn(`TfL Panel: cannot save ${file}: ${e.message}`);
+        return false; // No legacy file.
     }
 }
 

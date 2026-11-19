@@ -37,8 +37,9 @@ function wrapLabel(text, styleClass) {
 
 const TflIndicator = GObject.registerClass(
 class TflIndicator extends PanelMenu.Button {
-    _init() {
+    _init(settings) {
         super._init(0.0, 'TfL Panel');
+        this._settings = settings; // Gio.Settings, see Tfl.loadConfig
         this._json = null; // The last API answer, to filter again when the config changes.
         this._lines = null;
         this._fetchedAt = null; // GLib.DateTime
@@ -49,7 +50,7 @@ class TflIndicator extends PanelMenu.Button {
         this._cancellable = null;
         this._routeCancellable = null;
         this._session = Tfl.newSession();
-        this._config = Tfl.loadConfig(); // {lines, stretches, wholeLine}
+        this._config = Tfl.loadConfig(settings); // {lines, stretches, wholeLine, alerts}
         this._chips = new Map(); // Line ID → chip button in the line picker.
         this._routes = new Map(); // Line ID → route (stations), loaded when adding a stretch.
         this._adding = null; // The stretch being added, see _startAdding.
@@ -415,7 +416,7 @@ class TflIndicator extends PanelMenu.Button {
     _setConfig(config) {
         const before = Tfl.activeStretches(this._config);
         this._config = Tfl.cleanConfig(config);
-        Tfl.saveConfig(this._config);
+        Tfl.saveConfig(this._config, this._settings);
         this._parse();
         this._render();
         this._buildEditor();
@@ -798,6 +799,11 @@ class TflIndicator extends PanelMenu.Button {
             }
         });
         this.menu.addMenuItem(open);
+
+        // TfL's open data terms ask for this credit.
+        const credit = new PopupMenu.PopupMenuItem('Powered by TfL Open Data', {reactive: false, can_focus: false});
+        credit.label.add_style_class_name('tfl-credit');
+        this.menu.addMenuItem(credit);
     }
 
     destroy() {
@@ -813,13 +819,16 @@ class TflIndicator extends PanelMenu.Button {
         this._routeCancellable = null;
         this._session?.abort();
         this._session = null;
+        this._settings = null;
         super.destroy();
     }
 });
 
 export default class TflPanelExtension extends Extension {
     enable() {
-        this._indicator = new TflIndicator();
+        const settings = this.getSettings();
+        Tfl.migrateLegacyConfig(settings);
+        this._indicator = new TflIndicator(settings);
         Main.panel.addToStatusArea(this.uuid, this._indicator, 0, 'right');
     }
 

@@ -274,3 +274,8 @@
 .tfl-btn-primary:focus {
   background-color: #4a92eb;
 }
+
+.tfl-credit {
+  font-size: 9pt;
+  color: #9a9996;
+}

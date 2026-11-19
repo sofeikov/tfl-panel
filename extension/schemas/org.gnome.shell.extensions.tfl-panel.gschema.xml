@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="tfl-panel@sofeikov">
+  <schema id="org.gnome.shell.extensions.tfl-panel"
+          path="/org/gnome/shell/extensions/tfl-panel/">
+    <key name="lines" type="as">
+      <default>['piccadilly', 'district']</default>
+      <summary>Followed tube lines</summary>
+      <description>The line IDs (for example "piccadilly") to follow, in the order of the top bar pills.</description>
+    </key>
+    <key name="alerts" type="s">
+      <default>'all'</default>
+      <summary>Top bar alert level</summary>
+      <description>Which problems on followed lines show in the top bar: "all", or "severe" (severe delays, suspensions and closures only).</description>
+    </key>
+    <key name="whole-line" type="as">
+      <default>[]</default>
+      <summary>Lines with stretches switched off</summary>
+      <description>Lines whose stretches are kept but ignored, so every problem on the line counts.</description>
+    </key>
+    <key name="stretches" type="s">
+      <default>'{}'</default>
+      <summary>Stretches of followed lines</summary>
+      <description>JSON object: line ID to a list of {"name": ..., "stops": [station IDs]}. Edit it from the extension menu.</description>
+    </key>
+  </schema>
+</schemalist>

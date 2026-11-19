@@ -9,7 +9,10 @@ EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$UUID"
 # 1. Check that the TfL API answers and that the parser works.
 gjs -m "$PROJECT_DIR/test.js"
 
-# 2. Link the extension into the GNOME Shell extension folder and enable it.
+# 2. Compile the settings schema (not kept in git; extensions.gnome.org compiles it itself).
+glib-compile-schemas "$PROJECT_DIR/extension/schemas"
+
+# 3. Link the extension into the GNOME Shell extension folder and enable it.
 mkdir -p "$(dirname "$EXT_DIR")"
 ln -sfn "$PROJECT_DIR/extension" "$EXT_DIR"
 gnome-extensions enable "$UUID" 2>/dev/null || \

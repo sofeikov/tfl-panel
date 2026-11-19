@@ -1,0 +1,3 @@
+dist/
+*.gschema.compiled
+extension/schemas/gschemas.compiled

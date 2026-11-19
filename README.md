@@ -24,7 +24,9 @@ Lines with good service are not shown.
 
 Open the menu and click **Lines: …** at the bottom. It opens a grid with the 11 tube lines. A click on a line turns it on (line colour) or off. It takes effect at once and the menu stays open, so you can change several lines. The row is closed by default, so it stays out of the way.
 
-The choice is saved in `~/.config/tfl-panel/config.json`, for example `{"lines": ["piccadilly", "district"]}`. The order is the order of the pills in the top bar. A missing or broken file means the default lines and no stretches. You can edit the file by hand, but the extension only reads it at login.
+The choice is saved in GSettings (schema `org.gnome.shell.extensions.tfl-panel`, key `lines`), for example `['piccadilly', 'district']`. The order is the order of the pills in the top bar. A missing or broken value means the default lines and no stretches. You can change it with `gsettings` or dconf Editor, but the extension only reads it at login.
+
+Earlier versions saved the choice in `~/.config/tfl-panel/config.json`. The first start of this version imports that file and renames it to `config.json.migrated`.
 
 ## Choosing the alert level
 
@@ -35,7 +37,7 @@ Open the menu and click **Top bar: …** at the bottom. Two options:
 
 This changes the top bar only. The menu always shows every problem, so you see the full picture when you open it. `+N` (other lines) is not changed. Stretches still apply first: a problem off your stretches never shows in the top bar.
 
-The choice is saved in the config file as `"alerts": "all"` or `"alerts": "severe"`.
+The choice is saved in the `alerts` key as `'all'` or `'severe'`.
 
 ## Choosing stretches
 
@@ -55,7 +57,7 @@ A problem touches a stretch when it covers two or more of its stations, or when 
 
 Problems that do not count are not in the top bar and not in "+N". The menu lists them dimmed under "Not on your stretches".
 
-In the config file: `"stretches": {"piccadilly": [{"name": "Earl's Court → Hounslow Central", "stops": ["940GZZLUECT", ...]}]}` (station IDs, in order) and `"wholeLine": ["piccadilly"]`.
+In the settings, the `stretches` key holds JSON text such as `{"piccadilly": [{"name": "Earl's Court → Hounslow Central", "stops": ["940GZZLUECT", ...]}]}` (station IDs, in order), and the `whole-line` key holds `['piccadilly']`.
 
 ## How it works
 
@@ -86,9 +88,25 @@ gjs -m test.js
 
 This checks the parser, the stretches and the config with fixed answers, then gets the live status and prints it. Chosen lines have a `*`. Last, it gets the Piccadilly stations and prints the example stretch Earl's Court → Hounslow Central.
 
+## Publish on extensions.gnome.org
+
+```bash
+./pack.sh
+```
+
+This runs the tests and builds `dist/tfl-panel@sofeikov.shell-extension.zip`. Upload it at https://extensions.gnome.org/upload/ (log in first). Reviewers check it against the [review guidelines](https://gjs.guide/extensions/review-guidelines/review-guidelines.html). To publish an update, upload a new zip; the store sets the version number.
+
+Before the first upload, add at least one screenshot to the listing page.
+
+## Credits
+
+Status data: Powered by TfL Open Data (https://tfl.gov.uk/info-for/open-data-users/). This extension is not affiliated with or endorsed by Transport for London.
+
 ## Remove
 
 ```bash
 gnome-extensions disable tfl-panel@sofeikov
 rm ~/.local/share/gnome-shell/extensions/tfl-panel@sofeikov
 ```
+
+To also forget the settings: `dconf reset -f /org/gnome/shell/extensions/tfl-panel/`.
