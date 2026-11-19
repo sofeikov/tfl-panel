@@ -137,22 +137,37 @@ export function saveConfig(config, settings) {
     settings.set_string('alerts', clean.alerts);
 }
 
-// Earlier versions saved the config in ~/.config/tfl-panel/config.json. Import it once into
-// the settings, then rename the file to config.json.migrated so that it is not read again.
-// Returns true when a file was imported.
-export function migrateLegacyConfig(settings, file = LEGACY_CONFIG_FILE) {
-    try {
-        const [ok, bytes] = GLib.file_get_contents(file);
-        if (!ok)
-            return false;
-        const json = parseJson(new TextDecoder().decode(bytes));
-        if (json)
-            saveConfig(cleanConfig(json), settings);
-        GLib.rename(file, `${file}.migrated`);
-        return !!json;
-    } catch (e) {
-        return false; // No legacy file.
-    }
+// Earlier versions saved the config in ~/.config/tfl-panel/config.json. Copy a config file's text
+// into the settings. Returns true when it was valid JSON and was imported.
+export function applyLegacyConfig(settings, text) {
+    const json = parseJson(text);
+    if (json)
+        saveConfig(cleanConfig(json), settings);
+    return !!json;
+}
+
+// Import the file once without blocking the shell, then rename it to config.json.migrated so
+// that it is not read again. done(imported) is always called, also when there is no file.
+export function migrateLegacyConfig(settings, cancellable, done, path = LEGACY_CONFIG_FILE) {
+    Gio.File.new_for_path(path).load_contents_async(cancellable, (file, res) => {
+        let imported;
+        try {
+            const [, bytes] = file.load_contents_finish(res);
+            imported = applyLegacyConfig(settings, new TextDecoder().decode(bytes));
+        } catch (e) {
+            done(false); // No legacy file, or cancelled.
+            return;
+        }
+        file.move_async(Gio.File.new_for_path(`${path}.migrated`), Gio.FileCopyFlags.OVERWRITE,
+            GLib.PRIORITY_DEFAULT, null, null, (f, moveRes) => {
+                try {
+                    f.move_finish(moveRes);
+                } catch (e) {
+                    console.warn(`TfL Panel: cannot rename ${path}: ${e.message}`);
+                }
+                done(imported);
+            });
+    });
 }
 
 // The stretches that filter problems: chosen lines with stretches, not switched to whole line.

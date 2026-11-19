@@ -158,14 +158,25 @@ check(Object.keys(Tfl.LINE_NAMES).every(id => id in Tfl.LINE_COLOURS && id in Tf
 
     // Import of the config file of earlier versions.
     settings = newSettings();
+    check(!Tfl.applyLegacyConfig(settings, 'not json'), 'migrate: broken text is not imported');
     const [, file] = GLib.file_open_tmp('tfl-config-XXXXXX');
     GLib.file_set_contents(file, JSON.stringify({lines: ['victoria'], alerts: 'severe', wholeLine: []}));
-    check(Tfl.migrateLegacyConfig(settings, file), 'migrate: legacy file imported');
+    const migrateLoop = new GLib.MainLoop(null, false);
+    const migrate = () => {
+        let result = null;
+        Tfl.migrateLegacyConfig(settings, null, imported => {
+            result = imported;
+            migrateLoop.quit();
+        }, file);
+        migrateLoop.run();
+        return result;
+    };
+    check(migrate() === true, 'migrate: legacy file imported');
     const migrated = Tfl.loadConfig(settings);
     check(migrated.lines.join() === 'victoria' && migrated.alerts === 'severe', 'migrate: values kept');
     check(!GLib.file_test(file, GLib.FileTest.EXISTS) && GLib.file_test(`${file}.migrated`, GLib.FileTest.EXISTS),
         'migrate: file renamed');
-    check(!Tfl.migrateLegacyConfig(settings, file), 'migrate: nothing to import twice');
+    check(migrate() === false, 'migrate: nothing to import twice');
     GLib.unlink(`${file}.migrated`);
 }
 
