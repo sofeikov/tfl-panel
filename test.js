@@ -1,6 +1,7 @@
 // Fetch the live status with the same code as the extension and print it.
 // Run: gjs -m test.js
 
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 import * as Tfl from './extension/tfl.js';
@@ -14,7 +15,7 @@ const sample = [
     ]},
     {id: 'piccadilly', name: 'Piccadilly', lineStatuses: [{statusSeverity: 10, statusSeverityDescription: 'Good Service'}]},
 ];
-const parsed = Tfl.parseLines(sample);
+const parsed = Tfl.parseLines(sample, ['piccadilly', 'district']);
 const check = (ok, what) => {
     if (!ok) {
         printerr(`FAIL: ${what}`);
@@ -98,7 +99,7 @@ check(free.level === 'minor' && free.skipped === null && free.hits.length === 0,
 // Config.
 check(Tfl.cleanSelection(['victoria', 'nope', 'victoria', 'district']).join() === 'victoria,district',
     'selection: unknown and repeated IDs dropped, order kept');
-check(Tfl.cleanSelection(undefined).join() === 'piccadilly,district', 'selection: default when missing');
+check(Tfl.cleanSelection(undefined).join() === Object.keys(Tfl.LINE_NAMES).join(), 'selection: default is all lines');
 check(Tfl.cleanSelection([]).length === 0, 'selection: empty is allowed');
 check(Tfl.parseLines(sample, ['victoria']).map(l => l.id).join() === 'victoria,district,piccadilly',
     'selected line first, then A to Z');
@@ -117,7 +118,7 @@ check(Object.keys(Tfl.LINE_NAMES).every(id => id in Tfl.LINE_COLOURS && id in Tf
     check(Object.keys(Tfl.activeStretches({...clean, lines: ['district']})).length === 0,
         'active: lines you do not follow show every problem');
     const empty = Tfl.cleanConfig(null);
-    check(empty.lines.join() === 'piccadilly,district' && Object.keys(empty.stretches).length === 0 &&
+    check(empty.lines.join() === Object.keys(Tfl.LINE_NAMES).join() && Object.keys(empty.stretches).length === 0 &&
         empty.wholeLine.length === 0 && empty.alerts === 'all', 'config: default');
     check(Tfl.cleanConfig({alerts: 'severe'}).alerts === 'severe', 'config: severe alert filter kept');
     check(Tfl.cleanConfig({alerts: 'nope'}).alerts === 'all', 'config: unknown alert filter gives all');
@@ -131,23 +132,47 @@ check(Object.keys(Tfl.LINE_NAMES).every(id => id in Tfl.LINE_COLOURS && id in Tf
     check(Tfl.showsInPanel(parsed[1].level, 'severe'), 'alerts severe: minor delays + part closure still shows');
     check(Tfl.ALERT_FILTERS[Tfl.DEFAULT_ALERTS] !== undefined, 'alerts: default is a known filter');
 
-    const [, file] = GLib.file_open_tmp('tfl-config-XXXXXX');
-    Tfl.saveConfig({...clean, lines: ['northern', 'piccadilly']}, file);
-    const loaded = Tfl.loadConfig(file);
+    // Config in GSettings: compile the schema into a temp folder and use a memory backend.
+    const schemaDir = GLib.dir_make_tmp('tfl-schema-XXXXXX');
+    const schemaFile = GLib.build_filenamev([Gio.File.new_for_uri(import.meta.url).get_parent().get_path(),
+        'extension', 'schemas', `${Tfl.SETTINGS_SCHEMA}.gschema.xml`]);
+    GLib.spawn_command_line_sync(`cp ${GLib.shell_quote(schemaFile)} ${GLib.shell_quote(schemaDir)}`);
+    GLib.spawn_command_line_sync(`glib-compile-schemas ${GLib.shell_quote(schemaDir)}`);
+    const source = Gio.SettingsSchemaSource.new_from_directory(schemaDir, Gio.SettingsSchemaSource.get_default(), false);
+    const newSettings = () => new Gio.Settings({
+        settings_schema: source.lookup(Tfl.SETTINGS_SCHEMA, false),
+        backend: Gio.memory_settings_backend_new(),
+    });
+
+    let settings = newSettings();
+    check(Tfl.loadConfig(settings).lines.join() === Object.keys(Tfl.LINE_NAMES).join(), 'settings: default lines are all');
+    check(Tfl.loadConfig(settings).alerts === 'all', 'settings: default alerts');
+    Tfl.saveConfig({...clean, lines: ['northern', 'piccadilly']}, settings);
+    const loaded = Tfl.loadConfig(settings);
     check(loaded.lines.join() === 'northern,piccadilly' && loaded.stretches.piccadilly[0].stops.join() === mine.stops.join(),
-        'config: saved and loaded');
-    Tfl.saveConfig({...clean, alerts: 'severe'}, file);
-    check(Tfl.loadConfig(file).alerts === 'severe', 'config: alert filter saved and loaded');
-    GLib.file_set_contents(file, 'not json');
-    check(Tfl.loadConfig(file).lines.join() === 'piccadilly,district', 'config: broken file gives default');
-    GLib.unlink(file);
-    check(Tfl.loadConfig(file).lines.join() === 'piccadilly,district', 'config: missing file gives default');
+        'settings: saved and loaded');
+    Tfl.saveConfig({...clean, alerts: 'severe'}, settings);
+    check(Tfl.loadConfig(settings).alerts === 'severe', 'settings: alert filter saved and loaded');
+    settings.set_string('stretches', 'not json');
+    check(Object.keys(Tfl.loadConfig(settings).stretches).length === 0, 'settings: broken stretches give none');
+
+    // Import of the config file of earlier versions.
+    settings = newSettings();
+    const [, file] = GLib.file_open_tmp('tfl-config-XXXXXX');
+    GLib.file_set_contents(file, JSON.stringify({lines: ['victoria'], alerts: 'severe', wholeLine: []}));
+    check(Tfl.migrateLegacyConfig(settings, file), 'migrate: legacy file imported');
+    const migrated = Tfl.loadConfig(settings);
+    check(migrated.lines.join() === 'victoria' && migrated.alerts === 'severe', 'migrate: values kept');
+    check(!GLib.file_test(file, GLib.FileTest.EXISTS) && GLib.file_test(`${file}.migrated`, GLib.FileTest.EXISTS),
+        'migrate: file renamed');
+    check(!Tfl.migrateLegacyConfig(settings, file), 'migrate: nothing to import twice');
+    GLib.unlink(`${file}.migrated`);
 }
 
 // Live fetch: the status, and the Piccadilly stations for an example stretch.
 const loop = new GLib.MainLoop(null, false);
 let exitCode = 0;
-const config = Tfl.loadConfig();
+const config = Tfl.cleanConfig(null);
 const session = Tfl.newSession();
 Tfl.fetchLines(session, null, config, result => {
     if (result.error) {

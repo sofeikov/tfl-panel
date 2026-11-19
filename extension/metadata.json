@@ -1,8 +1,9 @@
 {
   "uuid": "tfl-panel@sofeikov",
   "name": "TfL Panel",
-  "description": "Shows the London Underground line status from the TfL API. Choose which lines to follow (Piccadilly and District by default).",
+  "description": "Shows the London Underground line status in the top bar. Follows all tube lines by default; choose which lines and stretches to follow.\n\nPowered by TfL Open Data. Not affiliated with or endorsed by Transport for London.",
   "shell-version": ["45", "46", "47", "48", "49", "50"],
-  "url": "https://api.tfl.gov.uk",
+  "settings-schema": "org.gnome.shell.extensions.tfl-panel",
+  "url": "https://github.com/sofeikov/tfl-panel",
   "version": 1
 }
